@@ -27,7 +27,8 @@ export async function pageQcm(zone, arg, ctx) {
   const moi = ctx.profil.id, ref = await ctx.referentiel();
   let liste, partages, sessions, dossiersP;
   try { [liste, partages, sessions, dossiersP] = await Promise.all([db.lire('qcm', 'order=maj_le.desc'), db.lire('qcm_partages'), db.lire('qcm_sessions', 'order=fermeture.desc'),
-    db.lire('qcm_dossiers_partages').catch(() => null), chargerCollegues()]); }
+    db.lire('qcm_dossiers_partages').catch(() => null), chargerCollegues()]);
+    DOSSIERS = await db.lire('qcm_dossiers', `proprietaire=eq.${moi}&order=nom`).then((l) => l.map((x) => x.nom)).catch(() => null); }
   catch (e) {
     vider(zone, h('header', { class: 'entete-page' }, h('h1', {}, '📝  Mes QCM')), h('div', { class: 'erreur-page' }, h('h2', {}, 'QCM pas encore installés'),
       h('p', {}, ctx.estAdmin() ? 'Exécutez le script « 28_qcm.sql » dans Supabase (SQL Editor → New query → Run), puis rechargez la page.' : 'L’administrateur doit d’abord installer les QCM.'), h('p', { class: 'aide' }, e.message)));
@@ -45,7 +46,8 @@ export async function pageQcm(zone, arg, ctx) {
   const carte = (q) => {
     const ss = sessions.filter((s) => s.qcm_id === q.id), ouverte = ss.find((s) => !enLibreAcces(s) && new Date(s.ouverture) <= new Date() && new Date(s.fermeture) > new Date());
     const partage = q.partage_tous || partages.some((p) => p.qcm_id === q.id) || ss.some(enLibreAcces) || (avecDossiers && q.dossier && dossiersP.some((d) => d.proprietaire === q.proprietaire && d.dossier === q.dossier));
-    return h('a', { class: 'carte-qcm', href: '#/qcm/' + q.id, style: { '--couleur': mats.get(q.matiere_id)?.couleur || 'var(--teal)' } },
+    return h('a', { class: 'carte-qcm', href: '#/qcm/' + q.id, style: { '--couleur': mats.get(q.matiere_id)?.couleur || 'var(--teal)' },
+      ...(q.proprietaire === moi ? { draggable: 'true', title: 'Glissez la carte sur un dossier pour y ranger le QCM', ondragstart: (e) => { e.dataTransfer.setData('text/qcm', String(q.id)); e.dataTransfer.effectAllowed = 'move'; } } : {}) },
       h('b', {}, q.titre || 'QCM sans titre'),
       h('span', { class: 'gris' }, [pluriel((q.questions || []).length, 'question', 'questions'), mats.get(q.matiere_id)?.nom, q.proprietaire !== moi ? 'par ' + nomCollegue(q.proprietaire) : null].filter(Boolean).join(' · ')),
       h('span', { class: 'badges-qcm' }, ouverte ? h('span', { class: 'etat-compte vert' }, 'en ligne jusqu’au ' + dateHeure(ouverte.fermeture)) : null,
@@ -53,22 +55,36 @@ export async function pageQcm(zone, arg, ctx) {
         q.contrat_id ? h('span', { class: 'etat-compte' }, '✅ fiche contrat') : null));
   };
   // dossiers de mes QCM
-  const nomsDossiers = [...new Set(miens.map((q) => q.dossier || ''))].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y, 'fr'));
+  const nomsDossiers = [...new Set([...miens.map((q) => q.dossier || ''), ...(DOSSIERS || [])])].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y, 'fr', { numeric: true }));
+  if (nomsDossiers.length && !nomsDossiers.includes('')) nomsDossiers.push('');   // « Sans dossier » : pour y glisser un QCM
+  const recharger = () => pageQcm(zone, '', ctx);
+  // ranger un QCM (glisser-déposer sur un dossier)
+  const ranger = async (id, d) => {
+    const q = miens.find((x) => x.id === id); if (!q || (q.dossier || '') === d) return;
+    try { await db.modifier('qcm', id, { dossier: d }); toast(d ? `« ${q.titre} » rangé dans 📁 ${d}` : `« ${q.titre} » sorti du dossier`); recharger(); } catch (e) { erreur(e); }
+  };
   const blocDossier = (d) => {
     const qs = miens.filter((q) => (q.dossier || '') === d);
+    const cible = { ondragover: (e) => { if (e.dataTransfer.types.includes('text/qcm')) { e.preventDefault(); e.currentTarget.classList.add('survol-depot'); } },
+      ondragleave: (e) => e.currentTarget.classList.remove('survol-depot'),
+      ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('survol-depot'); const id = Number(e.dataTransfer.getData('text/qcm')); if (id) ranger(id, d); } };
     const dp = avecDossiers && d ? dossiersP.filter((x) => x.proprietaire === moi && x.dossier === d) : [];
     const classeD = qs.length && ctx.promotions.some((p) => qs.every((q) => sessions.some((s) => s.qcm_id === q.id && s.promotion_id === p.id && enLibreAcces(s))));
-    return h('section', { class: 'dossier-qcm' },
+    return h('section', { class: 'dossier-qcm', ...cible },
       nomsDossiers.length > 1 || d ? h('div', { class: 'tete-dossier-qcm' }, h('h2', { class: 'titre-section' }, d ? '📁 ' + d : '📄 Sans dossier', h('small', { class: 'gris' }, ' · ' + pluriel(qs.length, 'QCM', 'QCM'))),
+        d && DOSSIERS ? h('button', { class: 'btn petit', title: 'Renommer le dossier', onclick: () => renommerDossier(d, qs, dossiersP, moi).then((ok) => ok && recharger()) }, '✎ Renommer') : null,
+        d && DOSSIERS ? h('button', { class: 'btn petit', title: 'Supprimer le dossier (ses QCM ne sont pas supprimés : ils passent dans « Sans dossier »)', onclick: () => supprimerDossier(d, qs, dossiersP, moi).then((ok) => ok && recharger()) }, '🗑') : null,
         d ? h('button', { class: 'btn petit' + (dp.length || classeD ? ' partage-actif' : ''), onclick: () => partagerDossier(d, dossiersP, moi, zone, ctx, qs, sessions) }, dp.length || classeD ? '👥 Dossier partagé' : '👥 Partager le dossier') : null,
-        h('button', { class: 'btn petit', onclick: () => ouvrirEnLigne(ctx, qs.map((q) => ({ q, questions: q.questions || [] }))) }, '🌐 Ouvrir aux élèves (tout le dossier)')) : null,
-      h('div', { class: 'grille-qcm' }, qs.map(carte)));
+        qs.length ? h('button', { class: 'btn petit', onclick: () => ouvrirEnLigne(ctx, qs.map((q) => ({ q, questions: q.questions || [] }))) }, '🌐 Ouvrir aux élèves (tout le dossier)') : null) : null,
+      qs.length ? h('div', { class: 'grille-qcm' }, qs.map(carte))
+        : h('p', { class: 'dossier-vide' }, d ? 'Dossier vide : glissez-y un QCM, ou choisissez ce dossier dans le champ « Dossier » d’un QCM.' : 'Glissez ici un QCM pour le sortir de son dossier.'));
   };
   vider(zone,
     h('header', { class: 'entete-page' }, h('div', {}, h('h1', {}, '📝  Mes QCM'), h('p', { class: 'sous-titre' }, 'QCM formatifs : préparés avec une IA à partir d’un cours ou d’une séance, sur papier ou en ligne dans l’espace élèves')),
       h('div', { class: 'actions-page' }, h('button', { class: 'btn principal', onclick: () => creer(ctx, {}, liste) }, '＋  Nouveau QCM'),
+        h('button', { class: 'btn', onclick: () => nouveauDossier(moi, nomsDossiers).then((ok) => ok && recharger()) }, '📁  Nouveau dossier'),
         h('button', { class: 'btn', onclick: () => creer(ctx, { h5p: true }, liste) }, '📥  Importer un fichier H5P'))),
-    miens.length ? nomsDossiers.map(blocDossier) : h('div', { class: 'carte-detail accueil-cours' }, h('h2', {}, '📝 Aucun QCM pour l’instant'),
+    miens.length || (DOSSIERS || []).length ? nomsDossiers.map(blocDossier) : h('div', { class: 'carte-detail accueil-cours' }, h('h2', {}, '📝 Aucun QCM pour l’instant'),
       h('ul', { class: 'conseils-cours' },
         h('li', {}, '« ＋ Nouveau QCM » : partez d’un document de Mes cours ou d’une séance, puis « 🤖 Remplir avec une IA » propose les questions (seul le contenu du cours est envoyé à l’IA).'),
         h('li', {}, 'Ou, depuis la fiche d’un document de Mes cours : « 📝 Créer un QCM » ; depuis une fiche contrat : « 📝 QCM couplé ».'),
@@ -76,6 +92,45 @@ export async function pageQcm(zone, arg, ctx) {
         h('li', {}, 'Couplé à une fiche contrat, le QCM pose une série de questions par critère d’évaluation et peut remplir les notes de la fiche.'),
         h('li', {}, 'Ensuite : version papier (sujets mélangés et corrigés) ou passation en ligne dans l’espace élèves.'))),
     autres.length ? [h('h2', { class: 'titre-section' }, '👥 Partagés avec moi'), h('div', { class: 'grille-qcm' }, autres.map(carte))] : null);
+}
+
+// ------------------------------------------------------------------------------------------- dossiers de QCM (script 49)
+let DOSSIERS = null;   // dossiers créés par l'enseignant (null : script 49 pas encore exécuté)
+const tousDossiers = (liste, moi) => [...new Set([...liste.filter((q) => q.proprietaire === moi).map((q) => q.dossier).filter(Boolean), ...(DOSSIERS || [])])].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
+async function demanderNom(titre, valeur, existants) {
+  const champNom = h('input', { class: 'champ', value: valeur, maxlength: 200, placeholder: 'ex. Séquence 3 · Charpente' });
+  setTimeout(() => champNom.focus(), 50);
+  const ok = await fenetre(titre, h('div', { class: 'formulaire' }, h('label', { class: 'large' }, 'Nom du dossier', champNom)),
+    [{ texte: 'Annuler', valeur: false }, { texte: 'Enregistrer', classe: 'principal', action: () => {
+      const v = champNom.value.trim();
+      if (!v) throw new Error('Donnez un nom au dossier.');
+      if (v !== valeur && existants.includes(v)) throw new Error('Ce dossier existe déjà.');
+      return true; } }]);
+  return ok ? champNom.value.trim().slice(0, 200) : null;
+}
+async function nouveauDossier(moi, existants) {
+  if (DOSSIERS === null) { toast('Exécutez d’abord le script 49_dossiers_qcm.sql dans Supabase', 'erreur'); return false; }
+  const nom = await demanderNom('Nouveau dossier de QCM', '', existants); if (!nom) return false;
+  try { await db.ajouter('qcm_dossiers', { nom }); toast(`📁 Dossier « ${nom} » créé : glissez-y vos QCM`); return true; } catch (e) { erreur(e); return false; }
+}
+async function renommerDossier(d, qs, dossiersP, moi) {
+  const nom = await demanderNom('Renommer le dossier', d, DOSSIERS || []); if (!nom || nom === d) return false;
+  try {
+    await db.enregistrer('qcm_dossiers', [{ proprietaire: moi, nom }], 'proprietaire,nom');
+    if (qs.length) await db.modifier('qcm', d, { dossier: nom }, `proprietaire=eq.${moi}&dossier`);
+    if ((dossiersP || []).some((x) => x.proprietaire === moi && x.dossier === d)) await db.modifier('qcm_dossiers_partages', d, { dossier: nom }, `proprietaire=eq.${moi}&dossier`);
+    await db.supprimer('qcm_dossiers', d, `proprietaire=eq.${moi}&nom`).catch(() => {});
+    toast('Dossier renommé'); return true;
+  } catch (e) { erreur(e); return false; }
+}
+async function supprimerDossier(d, qs, dossiersP, moi) {
+  if (!(await confirmer('Supprimer le dossier', `Supprimer le dossier « ${d} » ?${qs.length ? ` Ses ${pluriel(qs.length, 'QCM n’est pas supprimé : il passe', 'QCM ne sont pas supprimés : ils passent')} dans « Sans dossier », et le partage du dossier est retiré.` : ''}`, 'Supprimer'))) return false;
+  try {
+    if (qs.length) await db.modifier('qcm', d, { dossier: '' }, `proprietaire=eq.${moi}&dossier`);
+    if ((dossiersP || []).some((x) => x.proprietaire === moi && x.dossier === d)) await db.supprimer('qcm_dossiers_partages', d, `proprietaire=eq.${moi}&dossier`);
+    await db.supprimer('qcm_dossiers', d, `proprietaire=eq.${moi}&nom`).catch(() => {});
+    toast('Dossier supprimé'); return true;
+  } catch (e) { erreur(e); return false; }
 }
 
 // ------------------------------------------------------------------------------------------- fiches contrats d'une promotion
@@ -190,7 +245,7 @@ async function creer(ctx, { livre_id = null, contrat_id = null, h5p = false }, l
     docs.length ? h('optgroup', { label: 'Un document de Mes cours' }, docs.map((l) => h('option', { value: 'l-' + l.id, selected: l.id === livre_id }, l.titre))) : null,
     seances.length ? h('optgroup', { label: `Une séance (promotion ${ctx.promo.libelle})` }, seances.filter((x) => x.titre).map((x) => { const s = S.get(x.sequence_id); return h('option', { value: 's-' + x.id }, `${ctx.codeMat(M.get(s.matiere_id))} ${s.numero}.${x.numero} · ${x.titre}`); })) : null);
   const contrat = h('select', { class: 'champ' }, h('option', { value: '' }, 'Aucune'), contrats.map((k) => h('option', { value: k.id, selected: k.id === contrat_id }, k.lib)));
-  const dossiers = [...new Set(liste.filter((q) => q.proprietaire === ctx.profil.id).map((q) => q.dossier).filter(Boolean))].sort();
+  const dossiers = tousDossiers(liste, ctx.profil.id);
   const dossier = h('input', { class: 'champ', list: 'dossiers-qcm', placeholder: 'ex. Séquence 3 · Charpente' });
   let importe = null;
   const etatH5P = h('small', { class: 'gris' }, 'Facultatif : un fichier .h5p (QCM, vrai/faux, série de questions) préparé avec une IA ou un logiciel comme Nolej.');
@@ -383,7 +438,7 @@ async function editeur(zone, ctx, q, sessions, partages, ref, tous = []) {
       h('label', {}, 'Matière', h('select', { class: 'champ', onchange: (e) => { q.matiere_id = e.target.value ? Number(e.target.value) : null; enregistrer(); } },
         h('option', { value: '' }, '—'), ctx.matieres.map((m) => h('option', { value: m.id, selected: m.id === q.matiere_id }, m.nom)))),
       'dossier' in q ? h('label', {}, 'Dossier', h('input', { class: 'champ', value: q.dossier || '', placeholder: 'aucun', list: 'dossiers-qcm-ed', oninput: (e) => { q.dossier = e.target.value.trim().slice(0, 200); enregistrer(); } }),
-        h('datalist', { id: 'dossiers-qcm-ed' }, [...new Set(tous.filter((x) => x.proprietaire === q.proprietaire).map((x) => x.dossier).filter(Boolean))].map((d) => h('option', { value: d })))) : null,
+        h('datalist', { id: 'dossiers-qcm-ed' }, tousDossiers(tous, q.proprietaire).map((d) => h('option', { value: d })))) : null,
       avecContrat ? h('label', { class: 'large' }, `Fiche contrat couplée${ctx.promo ? ` (promotion ${ctx.promo.libelle})` : ''}`, h('select', { class: 'champ', onchange: async (e) => {
         q.contrat_id = e.target.value ? Number(e.target.value) : null; await chargerContrat(); dessinerQuestions(); enregistrer(true);
         const k = contrats.find((c) => c.id === q.contrat_id); if (k && !q.matiere_id && k.matiere_id) q.matiere_id = k.matiere_id;

@@ -2593,3 +2593,9 @@ table.seances tr.estompee { opacity: .35; }
 .petit-select { padding: 3px 6px; font-size: 12.5px; min-height: 0; width: auto; }
 td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .grille-resultats-qcm > .pleine-largeur { grid-column: 1 / -1; }
+
+/* Mes QCM : dossiers (script 49) */
+.dossier-qcm { border-radius: 12px; transition: background .15s, outline-color .15s; outline: 2px dashed transparent; outline-offset: 4px; }
+.dossier-qcm.survol-depot { background: #E7F2F1; outline-color: var(--teal); }
+.dossier-vide { margin: 6px 0 14px; padding: 14px 16px; border: 1.5px dashed #C9D6D4; border-radius: 10px; color: var(--gris); font-size: 13px; }
+.carte-qcm[draggable="true"] { cursor: grab; }
