@@ -2599,3 +2599,6 @@ td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .dossier-qcm.survol-depot { background: #E7F2F1; outline-color: var(--teal); }
 .dossier-vide { margin: 6px 0 14px; padding: 14px 16px; border: 1.5px dashed #C9D6D4; border-radius: 10px; color: var(--gris); font-size: 13px; }
 .carte-qcm[draggable="true"] { cursor: grab; }
+.dossier-qcm.sous-dossier { margin-left: calc(var(--niveau, 0) * 28px); padding-left: 12px; border-left: 2px solid #D5E3E1; border-radius: 0 12px 12px 0; }
+.repli-dossier { border: 0; background: none; cursor: pointer; font-size: 15px; color: var(--teal); padding: 0 6px 0 0; }
+.tete-dossier-qcm h2[draggable="true"] { cursor: grab; }

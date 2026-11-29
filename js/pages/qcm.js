@@ -45,7 +45,7 @@ export async function pageQcm(zone, arg, ctx) {
   const miens = liste.filter((q) => q.proprietaire === moi), autres = liste.filter((q) => q.proprietaire !== moi);
   const carte = (q) => {
     const ss = sessions.filter((s) => s.qcm_id === q.id), ouverte = ss.find((s) => !enLibreAcces(s) && new Date(s.ouverture) <= new Date() && new Date(s.fermeture) > new Date());
-    const partage = q.partage_tous || partages.some((p) => p.qcm_id === q.id) || ss.some(enLibreAcces) || (avecDossiers && q.dossier && dossiersP.some((d) => d.proprietaire === q.proprietaire && d.dossier === q.dossier));
+    const partage = q.partage_tous || partages.some((p) => p.qcm_id === q.id) || ss.some(enLibreAcces) || (avecDossiers && q.dossier && dossiersP.some((d) => d.proprietaire === q.proprietaire && dansDossier(q.dossier, d.dossier)));
     return h('a', { class: 'carte-qcm', href: '#/qcm/' + q.id, style: { '--couleur': mats.get(q.matiere_id)?.couleur || 'var(--teal)' },
       ...(q.proprietaire === moi ? { draggable: 'true', title: 'Glissez la carte sur un dossier pour y ranger le QCM', ondragstart: (e) => { e.dataTransfer.setData('text/qcm', String(q.id)); e.dataTransfer.effectAllowed = 'move'; } } : {}) },
       h('b', {}, q.titre || 'QCM sans titre'),
@@ -54,30 +54,52 @@ export async function pageQcm(zone, arg, ctx) {
         ss.length && !ouverte ? h('span', { class: 'etat-compte' }, pluriel(ss.length, 'passation', 'passations')) : null, partage && q.proprietaire === moi ? h('span', { class: 'etat-compte' }, '👥 partagé') : null,
         q.contrat_id ? h('span', { class: 'etat-compte' }, '✅ fiche contrat') : null));
   };
-  // dossiers de mes QCM
-  const nomsDossiers = [...new Set([...miens.map((q) => q.dossier || ''), ...(DOSSIERS || [])])].sort((x, y) => (x === '') - (y === '') || x.localeCompare(y, 'fr', { numeric: true }));
-  if (nomsDossiers.length && !nomsDossiers.includes('')) nomsDossiers.push('');   // « Sans dossier » : pour y glisser un QCM
+  // dossiers et sous-dossiers de mes QCM (« A/B » = sous-dossier B de A ; les parents sont toujours affichés)
+  const chemins = new Set([...miens.map((q) => q.dossier || ''), ...(DOSSIERS || [])].filter(Boolean));
+  for (const c of [...chemins]) { const p = c.split('/'); for (let i = 1; i < p.length; i++) chemins.add(p.slice(0, i).join('/')); }
+  const nomsDossiers = [...chemins].sort((x, y) => x.split('/').join('\u0000').localeCompare(y.split('/').join('\u0000'), 'fr', { numeric: true }));
+  if (nomsDossiers.length || miens.some((q) => !q.dossier)) nomsDossiers.push('');   // « Sans dossier » : pour y glisser un QCM ou un dossier
   const recharger = () => pageQcm(zone, '', ctx);
+  const replies = new Set(lireReplis());
   // ranger un QCM (glisser-déposer sur un dossier)
   const ranger = async (id, d) => {
     const q = miens.find((x) => x.id === id); if (!q || (q.dossier || '') === d) return;
-    try { await db.modifier('qcm', id, { dossier: d }); toast(d ? `« ${q.titre} » rangé dans 📁 ${d}` : `« ${q.titre} » sorti du dossier`); recharger(); } catch (e) { erreur(e); }
+    try { await db.modifier('qcm', id, { dossier: d }); toast(d ? `« ${q.titre} » rangé dans 📁 ${d.split('/').join(' › ')}` : `« ${q.titre} » sorti du dossier`); recharger(); } catch (e) { erreur(e); }
+  };
+  // déplacer un dossier (et ses sous-dossiers) dans un autre dossier, ou à la racine
+  const deplacer = async (src, d) => {
+    const nom = src.split('/').pop(), dest = d ? d + '/' + nom : nom;
+    if (dest === src || dansDossier(d, src)) return toast('Impossible de ranger un dossier dans lui-même', 'erreur');
+    if (chemins.has(dest)) return toast(`Il y a déjà un dossier « ${nom} » à cet endroit`, 'erreur');
+    if (await changerChemin(src, dest, miens, dossiersP, moi)) { toast(`📁 « ${nom} » déplacé`); recharger(); }
   };
   const blocDossier = (d) => {
-    const qs = miens.filter((q) => (q.dossier || '') === d);
-    const cible = { ondragover: (e) => { if (e.dataTransfer.types.includes('text/qcm')) { e.preventDefault(); e.currentTarget.classList.add('survol-depot'); } },
+    const qs = miens.filter((q) => (q.dossier || '') === d), tout = miens.filter((q) => d && dansDossier(q.dossier || '', d));
+    const niveau = d ? d.split('/').length - 1 : 0, nom = d ? d.split('/').pop() : '';
+    const sous = nomsDossiers.filter((x) => x && x !== d && dansDossier(x, d) && x.split('/').length === niveau + 2);
+    if (d && [...replies].some((r) => r !== d && dansDossier(d, r))) return null;   // parent replié
+    const replie = replies.has(d);
+    const cible = { ondragover: (e) => { if (e.dataTransfer.types.includes('text/qcm') || e.dataTransfer.types.includes('text/dossier')) { e.preventDefault(); e.currentTarget.classList.add('survol-depot'); } },
       ondragleave: (e) => e.currentTarget.classList.remove('survol-depot'),
-      ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('survol-depot'); const id = Number(e.dataTransfer.getData('text/qcm')); if (id) ranger(id, d); } };
+      ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove('survol-depot');
+        const id = Number(e.dataTransfer.getData('text/qcm')), src = e.dataTransfer.getData('text/dossier');
+        if (id) ranger(id, d); else if (src) deplacer(src, d); } };
     const dp = avecDossiers && d ? dossiersP.filter((x) => x.proprietaire === moi && x.dossier === d) : [];
-    const classeD = qs.length && ctx.promotions.some((p) => qs.every((q) => sessions.some((s) => s.qcm_id === q.id && s.promotion_id === p.id && enLibreAcces(s))));
-    return h('section', { class: 'dossier-qcm', ...cible },
-      nomsDossiers.length > 1 || d ? h('div', { class: 'tete-dossier-qcm' }, h('h2', { class: 'titre-section' }, d ? '📁 ' + d : '📄 Sans dossier', h('small', { class: 'gris' }, ' · ' + pluriel(qs.length, 'QCM', 'QCM'))),
-        d && DOSSIERS ? h('button', { class: 'btn petit', title: 'Renommer le dossier', onclick: () => renommerDossier(d, qs, dossiersP, moi).then((ok) => ok && recharger()) }, '✎ Renommer') : null,
-        d && DOSSIERS ? h('button', { class: 'btn petit', title: 'Supprimer le dossier (ses QCM ne sont pas supprimés : ils passent dans « Sans dossier »)', onclick: () => supprimerDossier(d, qs, dossiersP, moi).then((ok) => ok && recharger()) }, '🗑') : null,
-        d ? h('button', { class: 'btn petit' + (dp.length || classeD ? ' partage-actif' : ''), onclick: () => partagerDossier(d, dossiersP, moi, zone, ctx, qs, sessions) }, dp.length || classeD ? '👥 Dossier partagé' : '👥 Partager le dossier') : null,
-        qs.length ? h('button', { class: 'btn petit', onclick: () => ouvrirEnLigne(ctx, qs.map((q) => ({ q, questions: q.questions || [] }))) }, '🌐 Ouvrir aux élèves (tout le dossier)') : null) : null,
-      qs.length ? h('div', { class: 'grille-qcm' }, qs.map(carte))
-        : h('p', { class: 'dossier-vide' }, d ? 'Dossier vide : glissez-y un QCM, ou choisissez ce dossier dans le champ « Dossier » d’un QCM.' : 'Glissez ici un QCM pour le sortir de son dossier.'));
+    const classeD = tout.length && ctx.promotions.some((p) => tout.every((q) => sessions.some((s) => s.qcm_id === q.id && s.promotion_id === p.id && enLibreAcces(s))));
+    const basculer = () => { replie ? replies.delete(d) : replies.add(d); ecrireReplis([...replies]); recharger(); };
+    return h('section', { class: 'dossier-qcm' + (niveau ? ' sous-dossier' : ''), style: { '--niveau': niveau }, ...cible },
+      h('div', { class: 'tete-dossier-qcm' },
+        h('h2', { class: 'titre-section', ...(d && DOSSIERS ? { draggable: 'true', title: 'Glissez le dossier sur un autre dossier pour l’y ranger', ondragstart: (e) => { e.dataTransfer.setData('text/dossier', d); e.dataTransfer.effectAllowed = 'move'; } } : {}) },
+          d ? h('button', { class: 'repli-dossier', type: 'button', title: replie ? 'Déplier' : 'Replier', 'aria-expanded': String(!replie), onclick: basculer }, replie ? '▸' : '▾') : null,
+          d ? (niveau ? '📂 ' : '📁 ') + nom : '📄 Sans dossier',
+          h('small', { class: 'gris' }, ' · ' + pluriel(qs.length, 'QCM', 'QCM') + (sous.length ? ' · ' + pluriel(sous.length, 'sous-dossier', 'sous-dossiers') : ''))),
+        d && DOSSIERS ? h('button', { class: 'btn petit', title: 'Créer un sous-dossier dans ce dossier', onclick: () => nouveauDossier(moi, nomsDossiers, d).then((ok) => { if (ok) { replies.delete(d); ecrireReplis([...replies]); recharger(); } }) }, '＋ Sous-dossier') : null,
+        d && DOSSIERS ? h('button', { class: 'btn petit', title: 'Renommer le dossier', onclick: () => renommerDossier(d, miens, dossiersP, moi, nomsDossiers).then((ok) => ok && recharger()) }, '✎ Renommer') : null,
+        d && DOSSIERS ? h('button', { class: 'btn petit', title: 'Supprimer le dossier et ses sous-dossiers (les QCM ne sont pas supprimés : ils remontent dans le dossier parent)', onclick: () => supprimerDossier(d, miens, dossiersP, moi, nomsDossiers).then((ok) => ok && recharger()) }, '🗑') : null,
+        d ? h('button', { class: 'btn petit' + (dp.length || classeD ? ' partage-actif' : ''), title: 'Partage aussi les sous-dossiers', onclick: () => partagerDossier(d, dossiersP, moi, zone, ctx, tout, sessions) }, dp.length || classeD ? '👥 Dossier partagé' : '👥 Partager le dossier') : null,
+        tout.length ? h('button', { class: 'btn petit', title: 'Tous les QCM du dossier et de ses sous-dossiers', onclick: () => ouvrirEnLigne(ctx, tout.map((q) => ({ q, questions: q.questions || [] }))) }, '🌐 Ouvrir aux élèves (tout le dossier)') : null),
+      replie ? null : qs.length ? h('div', { class: 'grille-qcm' }, qs.map(carte))
+        : sous.length ? null : h('p', { class: 'dossier-vide' }, d ? 'Dossier vide : glissez-y un QCM ou un dossier, ou créez un sous-dossier.' : 'Glissez ici un QCM pour le sortir de son dossier, ou un dossier pour le remettre au premier niveau.'));
   };
   vider(zone,
     h('header', { class: 'entete-page' }, h('div', {}, h('h1', {}, '📝  Mes QCM'), h('p', { class: 'sous-titre' }, 'QCM formatifs : préparés avec une IA à partir d’un cours ou d’une séance, sur papier ou en ligne dans l’espace élèves')),
@@ -94,41 +116,69 @@ export async function pageQcm(zone, arg, ctx) {
     autres.length ? [h('h2', { class: 'titre-section' }, '👥 Partagés avec moi'), h('div', { class: 'grille-qcm' }, autres.map(carte))] : null);
 }
 
-// ------------------------------------------------------------------------------------------- dossiers de QCM (script 49)
+// ------------------------------------------------------------------------------------------- dossiers de QCM (scripts 49 et 50)
+// chemin « A/B/C » : C est un sous-dossier de B, lui-même dans A
 let DOSSIERS = null;   // dossiers créés par l'enseignant (null : script 49 pas encore exécuté)
+const dansDossier = (c, d) => !!d && (c === d || String(c || '').startsWith(d + '/'));
+const CLE_REPLIS = 'pilotage-scbh-qcm-replis';
+const lireReplis = () => { try { return JSON.parse(localStorage.getItem(CLE_REPLIS) || '[]'); } catch { return []; } };
+const ecrireReplis = (l) => { try { localStorage.setItem(CLE_REPLIS, JSON.stringify(l)); } catch { /* sans mémoire */ } };
 const tousDossiers = (liste, moi) => [...new Set([...liste.filter((q) => q.proprietaire === moi).map((q) => q.dossier).filter(Boolean), ...(DOSSIERS || [])])].sort((a, b) => a.localeCompare(b, 'fr', { numeric: true }));
-async function demanderNom(titre, valeur, existants) {
-  const champNom = h('input', { class: 'champ', value: valeur, maxlength: 200, placeholder: 'ex. Séquence 3 · Charpente' });
+async function demanderNom(titre, valeur, existe, dans = '') {
+  const champNom = h('input', { class: 'champ', value: valeur, maxlength: 120, placeholder: 'ex. Séquence 3 · Charpente' });
   setTimeout(() => champNom.focus(), 50);
-  const ok = await fenetre(titre, h('div', { class: 'formulaire' }, h('label', { class: 'large' }, 'Nom du dossier', champNom)),
+  const ok = await fenetre(titre, h('div', { class: 'formulaire' },
+    dans ? h('p', { class: 'aide large' }, 'Dans 📁 ' + dans.split('/').join(' › ')) : null,
+    h('label', { class: 'large' }, 'Nom du dossier', champNom)),
     [{ texte: 'Annuler', valeur: false }, { texte: 'Enregistrer', classe: 'principal', action: () => {
       const v = champNom.value.trim();
       if (!v) throw new Error('Donnez un nom au dossier.');
-      if (v !== valeur && existants.includes(v)) throw new Error('Ce dossier existe déjà.');
+      if (v.includes('/')) throw new Error('Le nom ne peut pas contenir « / ». Pour un sous-dossier, utilisez « ＋ Sous-dossier ».');
+      if (v !== valeur && existe(v)) throw new Error('Ce dossier existe déjà ici.');
       return true; } }]);
-  return ok ? champNom.value.trim().slice(0, 200) : null;
+  return ok ? champNom.value.trim().slice(0, 120) : null;
 }
-async function nouveauDossier(moi, existants) {
+async function nouveauDossier(moi, existants, parent = '') {
   if (DOSSIERS === null) { toast('Exécutez d’abord le script 49_dossiers_qcm.sql dans Supabase', 'erreur'); return false; }
-  const nom = await demanderNom('Nouveau dossier de QCM', '', existants); if (!nom) return false;
-  try { await db.ajouter('qcm_dossiers', { nom }); toast(`📁 Dossier « ${nom} » créé : glissez-y vos QCM`); return true; } catch (e) { erreur(e); return false; }
+  const nom = await demanderNom(parent ? 'Nouveau sous-dossier' : 'Nouveau dossier de QCM', '', (v) => existants.includes(parent ? parent + '/' + v : v), parent); if (!nom) return false;
+  const chemin = parent ? parent + '/' + nom : nom;
+  if (chemin.length > 200) { toast('Nom trop long (dossiers trop imbriqués)', 'erreur'); return false; }
+  try { await db.ajouter('qcm_dossiers', { nom: chemin }); toast(`📁 « ${nom} » créé : glissez-y vos QCM`); return true; } catch (e) { erreur(e); return false; }
 }
-async function renommerDossier(d, qs, dossiersP, moi) {
-  const nom = await demanderNom('Renommer le dossier', d, DOSSIERS || []); if (!nom || nom === d) return false;
+// renomme / déplace le dossier src (et tout ce qu'il contient) en dest
+async function changerChemin(src, dest, miens, dossiersP, moi) {
+  const nouveau = (c) => dest + c.slice(src.length);
   try {
-    await db.enregistrer('qcm_dossiers', [{ proprietaire: moi, nom }], 'proprietaire,nom');
-    if (qs.length) await db.modifier('qcm', d, { dossier: nom }, `proprietaire=eq.${moi}&dossier`);
-    if ((dossiersP || []).some((x) => x.proprietaire === moi && x.dossier === d)) await db.modifier('qcm_dossiers_partages', d, { dossier: nom }, `proprietaire=eq.${moi}&dossier`);
-    await db.supprimer('qcm_dossiers', d, `proprietaire=eq.${moi}&nom`).catch(() => {});
-    toast('Dossier renommé'); return true;
+    const qs = miens.filter((q) => dansDossier(q.dossier, src));
+    for (const c of [...new Set(qs.map((q) => q.dossier))]) await db.modifier('qcm', c, { dossier: nouveau(c) }, `proprietaire=eq.${moi}&dossier`);
+    for (const c of (DOSSIERS || []).filter((x) => dansDossier(x, src))) {
+      await db.enregistrer('qcm_dossiers', [{ proprietaire: moi, nom: nouveau(c) }], 'proprietaire,nom');
+      await db.supprimer('qcm_dossiers', c, `proprietaire=eq.${moi}&nom`).catch(() => {});
+    }
+    if (!(DOSSIERS || []).includes(src)) await db.enregistrer('qcm_dossiers', [{ proprietaire: moi, nom: dest }], 'proprietaire,nom').catch(() => {});
+    for (const c of [...new Set((dossiersP || []).filter((x) => x.proprietaire === moi && dansDossier(x.dossier, src)).map((x) => x.dossier))])
+      await db.modifier('qcm_dossiers_partages', c, { dossier: nouveau(c) }, `proprietaire=eq.${moi}&dossier`);
+    return true;
   } catch (e) { erreur(e); return false; }
 }
-async function supprimerDossier(d, qs, dossiersP, moi) {
-  if (!(await confirmer('Supprimer le dossier', `Supprimer le dossier « ${d} » ?${qs.length ? ` Ses ${pluriel(qs.length, 'QCM n’est pas supprimé : il passe', 'QCM ne sont pas supprimés : ils passent')} dans « Sans dossier », et le partage du dossier est retiré.` : ''}`, 'Supprimer'))) return false;
+async function renommerDossier(d, miens, dossiersP, moi, existants) {
+  const parent = d.includes('/') ? d.slice(0, d.lastIndexOf('/')) : '', ancien = d.split('/').pop();
+  const nom = await demanderNom('Renommer le dossier', ancien, (v) => existants.includes(parent ? parent + '/' + v : v), parent); if (!nom || nom === ancien) return false;
+  const ok = await changerChemin(d, parent ? parent + '/' + nom : nom, miens, dossiersP, moi);
+  if (ok) toast('Dossier renommé');
+  return ok;
+}
+async function supprimerDossier(d, miens, dossiersP, moi, existants) {
+  const parent = d.includes('/') ? d.slice(0, d.lastIndexOf('/')) : '';
+  const qs = miens.filter((q) => dansDossier(q.dossier, d)), sous = existants.filter((x) => x !== d && dansDossier(x, d)).length;
+  const ou = parent ? `le dossier « ${parent.split('/').pop()} »` : '« Sans dossier »';
+  if (!(await confirmer('Supprimer le dossier', `Supprimer le dossier « ${d.split('/').pop()} »${sous ? ` et ${pluriel(sous, 'son sous-dossier', 'ses sous-dossiers')}` : ''} ?${qs.length ? ` ${pluriel(qs.length, 'QCM n’est pas supprimé : il remonte', 'QCM ne sont pas supprimés : ils remontent')} dans ${ou}.` : ''} Le partage du dossier est retiré.`, 'Supprimer'))) return false;
   try {
-    if (qs.length) await db.modifier('qcm', d, { dossier: '' }, `proprietaire=eq.${moi}&dossier`);
-    if ((dossiersP || []).some((x) => x.proprietaire === moi && x.dossier === d)) await db.supprimer('qcm_dossiers_partages', d, `proprietaire=eq.${moi}&dossier`);
-    await db.supprimer('qcm_dossiers', d, `proprietaire=eq.${moi}&nom`).catch(() => {});
+    for (const c of [...new Set(qs.map((q) => q.dossier))]) await db.modifier('qcm', c, { dossier: parent }, `proprietaire=eq.${moi}&dossier`);
+    for (const c of [...new Set((dossiersP || []).filter((x) => x.proprietaire === moi && dansDossier(x.dossier, d)).map((x) => x.dossier))])
+      await db.supprimer('qcm_dossiers_partages', c, `proprietaire=eq.${moi}&dossier`);
+    for (const c of (DOSSIERS || []).filter((x) => dansDossier(x, d))) await db.supprimer('qcm_dossiers', c, `proprietaire=eq.${moi}&nom`).catch(() => {});
+    if (parent && !(DOSSIERS || []).includes(parent)) await db.ajouter('qcm_dossiers', { nom: parent }).catch(() => {});
     toast('Dossier supprimé'); return true;
   } catch (e) { erreur(e); return false; }
 }
