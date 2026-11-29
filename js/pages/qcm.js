@@ -47,7 +47,12 @@ export async function pageQcm(zone, arg, ctx) {
     const ss = sessions.filter((s) => s.qcm_id === q.id), ouverte = ss.find((s) => !enLibreAcces(s) && new Date(s.ouverture) <= new Date() && new Date(s.fermeture) > new Date());
     const partage = q.partage_tous || partages.some((p) => p.qcm_id === q.id) || ss.some(enLibreAcces) || (avecDossiers && q.dossier && dossiersP.some((d) => d.proprietaire === q.proprietaire && dansDossier(q.dossier, d.dossier)));
     return h('a', { class: 'carte-qcm', href: '#/qcm/' + q.id, style: { '--couleur': mats.get(q.matiere_id)?.couleur || 'var(--teal)' },
-      ...(q.proprietaire === moi ? { draggable: 'true', title: 'Glissez la carte sur un dossier pour y ranger le QCM', ondragstart: (e) => { e.dataTransfer.setData('text/qcm', String(q.id)); e.dataTransfer.effectAllowed = 'move'; } } : {}) },
+      ...(q.proprietaire === moi ? { draggable: 'true', title: tri === 'perso' ? 'Glissez la carte sur une autre carte pour changer l’ordre, ou sur un dossier pour l’y ranger' : 'Glissez la carte sur un dossier pour y ranger le QCM',
+        ondragstart: (e) => { e.dataTransfer.setData('text/qcm', String(q.id)); e.dataTransfer.effectAllowed = 'move'; },
+        ondragover: (e) => { if (tri === 'perso' && e.dataTransfer.types.includes('text/qcm')) { e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.add('depot-avant'); } },
+        ondragleave: (e) => e.currentTarget.classList.remove('depot-avant'),
+        ondrop: (e) => { if (tri !== 'perso') return; e.preventDefault(); e.stopPropagation(); e.currentTarget.classList.remove('depot-avant');
+          const id = Number(e.dataTransfer.getData('text/qcm')); if (id && id !== q.id) placerAvant(id, q); } } : {}) },
       h('b', {}, q.titre || 'QCM sans titre'),
       h('span', { class: 'gris' }, [pluriel((q.questions || []).length, 'question', 'questions'), mats.get(q.matiere_id)?.nom, q.proprietaire !== moi ? 'par ' + nomCollegue(q.proprietaire) : null].filter(Boolean).join(' · ')),
       h('span', { class: 'badges-qcm' }, ouverte ? h('span', { class: 'etat-compte vert' }, 'en ligne jusqu’au ' + dateHeure(ouverte.fermeture)) : null,
@@ -61,10 +66,24 @@ export async function pageQcm(zone, arg, ctx) {
   if (nomsDossiers.length || miens.some((q) => !q.dossier)) nomsDossiers.push('');   // « Sans dossier » : pour y glisser un QCM ou un dossier
   const recharger = () => pageQcm(zone, '', ctx);
   const replies = new Set(lireReplis());
+  // tri des QCM dans chaque dossier : ordre personnalisé (glisser-déposer), titre, date, matière
+  const tri = miens.some((q) => 'ordre' in q) ? 'perso' : 'titre';   // titre : script 51 pas encore exécuté
+  const cmpTitre = (a, b) => (a.titre || '').localeCompare(b.titre || '', 'fr', { numeric: true });
+  const trier = (l) => [...l].sort(tri === 'titre' ? cmpTitre : tri === 'recent' ? (a, b) => String(b.maj_le).localeCompare(String(a.maj_le))
+    : tri === 'matiere' ? (a, b) => (mats.get(a.matiere_id)?.ordre ?? 99) - (mats.get(b.matiere_id)?.ordre ?? 99) || cmpTitre(a, b)
+      : (a, b) => (a.ordre ?? 1e6) - (b.ordre ?? 1e6) || cmpTitre(a, b));
+  // ordre personnalisé : le QCM id vient se placer juste avant la carte cible (dans le dossier de la cible)
+  const placerAvant = async (id, cible) => {
+    const d = cible.dossier || '', bouge = miens.find((x) => x.id === id); if (!bouge) return;
+    const l = trier(miens.filter((x) => (x.dossier || '') === d && x.id !== id));
+    l.splice(l.indexOf(cible), 0, bouge);
+    try { await db.rpc('qcm_ordonner', { ids: l.map((x) => x.id), dossier: d }); if ((bouge.dossier || '') !== d) toast(`« ${bouge.titre} » rangé dans ${d ? '📁 ' + d.split('/').join(' › ') : '« Sans dossier »'}`); recharger(); }
+    catch (e) { erreur(e); }
+  };
   // ranger un QCM (glisser-déposer sur un dossier)
   const ranger = async (id, d) => {
     const q = miens.find((x) => x.id === id); if (!q || (q.dossier || '') === d) return;
-    try { await db.modifier('qcm', id, { dossier: d }); toast(d ? `« ${q.titre} » rangé dans 📁 ${d.split('/').join(' › ')}` : `« ${q.titre} » sorti du dossier`); recharger(); } catch (e) { erreur(e); }
+    try { if ('ordre' in q) await db.modifier('qcm', id, { dossier: d, ordre: Math.max(0, ...miens.filter((x) => (x.dossier || '') === d).map((x) => x.ordre || 0)) + 1 }); else await db.modifier('qcm', id, { dossier: d }); toast(d ? `« ${q.titre} » rangé dans 📁 ${d.split('/').join(' › ')}` : `« ${q.titre} » sorti du dossier`); recharger(); } catch (e) { erreur(e); }
   };
   // déplacer un dossier (et ses sous-dossiers) dans un autre dossier, ou à la racine
   const deplacer = async (src, d) => {
@@ -74,7 +93,7 @@ export async function pageQcm(zone, arg, ctx) {
     if (await changerChemin(src, dest, miens, dossiersP, moi)) { toast(`📁 « ${nom} » déplacé`); recharger(); }
   };
   const blocDossier = (d) => {
-    const qs = miens.filter((q) => (q.dossier || '') === d), tout = miens.filter((q) => d && dansDossier(q.dossier || '', d));
+    const qs = trier(miens.filter((q) => (q.dossier || '') === d)), tout = trier(miens.filter((q) => d && dansDossier(q.dossier || '', d)));
     const niveau = d ? d.split('/').length - 1 : 0, nom = d ? d.split('/').pop() : '';
     const sous = nomsDossiers.filter((x) => x && x !== d && dansDossier(x, d) && x.split('/').length === niveau + 2);
     if (d && [...replies].some((r) => r !== d && dansDossier(d, r))) return null;   // parent replié

@@ -2602,3 +2602,4 @@ td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .dossier-qcm.sous-dossier { margin-left: calc(var(--niveau, 0) * 28px); padding-left: 12px; border-left: 2px solid #D5E3E1; border-radius: 0 12px 12px 0; }
 .repli-dossier { border: 0; background: none; cursor: pointer; font-size: 15px; color: var(--teal); padding: 0 6px 0 0; }
 .tete-dossier-qcm h2[draggable="true"] { cursor: grab; }
+.carte-qcm.depot-avant { box-shadow: -5px 0 0 var(--teal), 0 2px 8px rgba(0,0,0,.08); }
