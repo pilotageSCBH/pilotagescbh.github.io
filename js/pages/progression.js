@@ -2,7 +2,7 @@
 // Par semaine : vacances / autres, apprentis ; par jour : évènement ; par matière : séance (ou texte libre) et note.
 // Les séances se déplacent par glisser-déposer : les autres séances de la matière se décalent (semaines de cours seulement).
 import { db } from '../api.js';
-import { boutonAnnuler } from '../annuler.js';
+import { boutonAnnuler, TABLES as TABLES_ANNULER } from '../annuler.js';
 import { h, vider, toast, erreur, fenetre, confirmer, imprimer, dateFr, heures } from '../ui.js';
 import { ouvrirCahier } from '../cahier.js';
 
@@ -524,7 +524,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
               const g = glisse; glisse = null;
               if (!g || g.m.id !== m.id) return;
               if (g.seule) await ajouterA(m, w, g);
-              else if (g.nouvelle) await inserer(m, w, 's' + g.nouvelle);
+              else if (g.nouvelle) { await inserer(m, w, 's' + g.nouvelle); await completerDuree(m, w, g.nouvelle); }
               else if (g.w !== w) await deplacer(m, g.w, w);
             });
           }
@@ -677,7 +677,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         const g = glisse; glisse = null;
         if (!g || g.m.id !== m.id) return;
         if (g.seule) await ajouterA(m, w, g);
-        else if (g.nouvelle) await inserer(m, w, 's' + g.nouvelle);
+        else if (g.nouvelle) { await inserer(m, w, 's' + g.nouvelle); await completerDuree(m, w, g.nouvelle); }
         else if (g.w !== w) await deplacer(m, g.w, w);
       });
     }
@@ -702,6 +702,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       if (depuis) { const reste = idsCase(depuis).filter((id) => !ids.includes(id)); lignes.push(avecD({ semaine: g.w, ...versCols(reste), texte: reste.length ? depuis.texte || '' : '' }, garderDurees(dureesDe(depuis), reste))); }   // mêmes colonnes sur chaque ligne (envoi groupé)
       await enregistrerCases(m, lignes);
       toast(ids.length > 1 ? 'Séances ajoutées à cette semaine' : 'Séance ajoutée à cette semaine'); dessiner();
+      for (const id of ids.filter((x) => !ici.includes(x))) await completerDuree(m, w, id);
     } catch (e) { erreur(e); }
   }
   // durée d'une séance dans une semaine (« · 2 h »), et total des séances de la semaine
@@ -720,6 +721,62 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
   function etiquetteDuree(c, x) {
     const v = Number(dureesDe(c)[x.id]); if (!v) return null;
     return h('small', { class: 'duree-puce', title: `Durée cette semaine${x.duree ? ` (séance de ${heures(Number(x.duree))} au séquençage)` : ''}` }, ' · ' + heures(v));
+  }
+  // ------------------------------------------------------------------ durée d'une séance qu'on vient de placer à la semaine w
+  // durée voulue : ce qui reste de sa durée au séquençage (ou celle qu'elle avait avant d'être déplacée). Si elle tient dans
+  // le créneau, elle est notée ; sinon le site propose : étaler sur les semaines suivantes, agrandir le créneau, n'en placer
+  // qu'une partie, la mettre entière dans une semaine suivante qui a la place, ou annuler.
+  // durée d'une séance dans une semaine : celle notée, sinon (séance placée sur une seule semaine) sa durée au séquençage
+  const dureeEff = (m, c, id) => { const v = Number(dureesDe(c)[id]); if (v) return v;
+    const n = [...cases.values()].filter((k) => k.matiere_id === m.id && idsCase(k).includes(id)).length; return n === 1 ? Number(seances.get(id)?.duree) || 0 : 0; };
+  const libreDe = (m, w, sauf) => { const c = caseDe(m, w), cr = creneauDe(m, c) || 8;
+    return Math.max(0, cr - idsCase(c).filter((x) => x !== sauf).reduce((t, x) => t + dureeEff(m, c, x), 0)); };
+  const peutRecevoir = (m, w, id) => { const c = caseDe(m, w); return !(c?.texte && !idsCase(c).length) && !bloquee(m, w) && (idsCase(c).includes(id) || idsCase(c).length < maxSeances); };
+  async function poserDuree(m, w, id, d) {
+    const c = caseDe(m, w), ids = idsCase(c).includes(id) ? idsCase(c) : [...idsCase(c), id];
+    const dd = { ...garderDurees(dureesDe(c), ids) }; if (d) dd[id] = d; else delete dd[id];
+    return avecD({ semaine: w, ...versCols(ids), texte: '' }, dd);
+  }
+  async function completerDuree(m, w, id) {
+    if (!avecDurees) return;
+    const x = seances.get(id), c = caseDe(m, w); if (!x || !c || !idsCase(c).includes(id)) return;
+    const deja = Number(dureesDe(c)[id]) || 0;
+    const voulue = deja || Math.max(0, (Number(x.duree) || 0) - placeAilleurs(m, id, w));
+    if (!voulue) return;
+    const libre = libreDe(m, w, id), cr = creneauDe(m, c);
+    if (voulue <= libre) { if (voulue !== deja) { await enregistrerCases(m, [await poserDuree(m, w, id, voulue)]); dessiner(); } return; }
+    // ça ne tient pas : propositions
+    const T = semainesCours(), apres = T.slice(T.indexOf(w) + 1);
+    const etalement = []; let reste = voulue - libre;
+    for (const s2 of apres) { if (reste <= 0) break; if (!peutRecevoir(m, s2, id)) continue; const l = Math.min(libreDe(m, s2, id), reste); if (l > 0) { etalement.push([s2, l]); reste -= l; } }
+    const entiere = apres.find((s2) => peutRecevoir(m, s2, id) && libreDe(m, s2, id) >= voulue);
+    const occupe = (cr || 8) - libre, agrandir = occupe + voulue <= 8 ? Math.ceil(occupe + voulue) : null;
+    const lib = (s2) => `S${semaineIso(lundi(s2))}`;
+    const choix = await fenetre(`${num(x)} · ${heures(voulue)} à placer`, h('div', { class: 'formulaire' },
+      h('p', { class: 'large' }, `La séance ${num(x)}${x.titre ? ' « ' + x.titre + ' »' : ''} dure ${heures(voulue)}${deja ? '' : ' (séquençage)'}, mais il ne reste que ${heures(libre)} dans le créneau de ${heures(cr || 8)} de la ${lib(w)}${occupe ? ` (${heures(occupe)} déjà occupées)` : ''}.`),
+      h('p', { class: 'aide large' }, 'Que faut-il faire ?')),
+    [{ texte: 'Annuler le placement', valeur: 'annuler' },
+      entiere !== undefined ? { texte: `La placer entière en ${lib(entiere)}`, valeur: 'entiere' } : null,
+      libre > 0 ? { texte: `N’en placer que ${heures(libre)} ici (le reste à placer plus tard)`, valeur: 'partie' } : null,
+      agrandir ? { texte: `Agrandir le créneau de la ${lib(w)} à ${heures(agrandir)}`, valeur: 'agrandir' } : null,
+      etalement.length && reste <= 0 ? { texte: `Étaler : ${libre ? heures(libre) + ' ici, puis ' : ''}${etalement.map(([s2, l]) => `${heures(l)} en ${lib(s2)}`).join(', ')}`, classe: 'principal', valeur: 'etaler' } : null,
+    ].filter(Boolean), { large: true });
+    try {
+      if (choix === 'etaler') {
+        const lignes = [libre > 0 ? await poserDuree(m, w, id, libre) : null];
+        if (!libre) { const reste2 = idsCase(c).filter((y) => y !== id); lignes[0] = avecD({ semaine: w, ...versCols(reste2), texte: reste2.length ? c.texte || '' : '' }, garderDurees(dureesDe(c), reste2)); }
+        for (const [s2, l] of etalement) lignes.push(await poserDuree(m, s2, id, l));
+        await enregistrerCases(m, lignes.filter(Boolean)); toast('Séance étalée sur les semaines suivantes');
+      } else if (choix === 'partie') { await enregistrerCases(m, [await poserDuree(m, w, id, libre)]); toast(`${heures(libre)} placées : le reste de la séance est encore à placer`); }
+      else if (choix === 'agrandir') { await enregistrerCases(m, [{ ...(await poserDuree(m, w, id, voulue)), duree_creneau: agrandir }]); toast(`Créneau de la ${lib(w)} agrandi à ${heures(agrandir)}`); }
+      else if (choix === 'entiere') {
+        const reste2 = idsCase(c).filter((y) => y !== id);
+        await enregistrerCases(m, [avecD({ semaine: w, ...versCols(reste2), texte: reste2.length ? c.texte || '' : '' }, garderDurees(dureesDe(c), reste2)), await poserDuree(m, entiere, id, voulue)]);
+        toast(`Séance placée en ${lib(entiere)}`);
+      } else if (choix === 'annuler') { await db.rpc('annuler', { promo: P.id, tables: TABLES_ANNULER.progression }); await charger(); toast('Placement annulé'); }
+      else toast('Séance placée sans durée : cliquez la case pour la régler');
+    } catch (e) { erreur(e); }
+    dessiner();
   }
   // retirer une seule séance d'une semaine qui en a plusieurs : les autres restent
   async function retirerUne(m, w, id) {
@@ -902,7 +959,10 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         }
         await enregistrerCases(m, [{ semaine: w, ...nv, note: note.value.trim() }]);
         if (cbVerrou.checked && (nv.seance_id || nv.texte)) await basculerBlocage(m, w, true); else toast('Enregistré');
-        dessiner(); return true;
+        dessiner();
+        // séance ajoutée sans durée choisie : la durée du séquençage est placée (avec proposition si elle dépasse le créneau)
+        if (avecDurees) setTimeout(async () => { for (const id of ids.filter((x) => !(nv.durees || {})[x])) await completerDuree(m, w, id); }, 0);
+        return true;
       } });
     } else boutons.push({ texte: 'Fermer', valeur: false });
     const com = c.seance_id && seances.has(c.seance_id) ? blocCommentaires(seances.get(c.seance_id)) : null;
