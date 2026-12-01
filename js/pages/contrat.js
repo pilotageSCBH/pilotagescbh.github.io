@@ -17,6 +17,9 @@ export function niveau(n) {
   if (n < 4) return { code: 'EVA', lib: 'en voie d’acquisition' };
   return { code: 'A', lib: 'acquis' };
 }
+// notes d'un critère : 0 à 5 par demi-points (valeur enregistrée « 2.5 », affichée « 2,5 »), ou NE (non évalué)
+export const VALEURS_NOTE = ['0', '0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
+export const libNote = (v) => String(v ?? '').replace('.', ',');
 export const arrondi = (n) => (n === null ? '' : String(Math.round(n * 10) / 10).replace('.', ','));
 // moyenne pondérée des notes (0 à 5) d'un élève sur une liste de critères ; null si aucune note chiffrée
 export function moyenne(criteres, notes, eleveId) {
@@ -174,16 +177,17 @@ export async function dessinerContrat(zone, opts) {
 
   function celluleNote(k, e) {
     const cle = `${k.id}:${e.id}`, v = notes.get(cle) || '';
-    const classe = (x) => 'note-sel n' + (x === '' ? 'vide' : x === 'NE' ? 'ne' : x);
+    const classe = (x) => 'note-sel n' + (x === '' ? 'vide' : x === 'NE' ? 'ne' : Math.floor(Number(x))) + (/\.5$/.test(x) ? ' demi' : '');
     if (!v && !concerne(e, contrat.date_eval)) return h('td', { class: 'note hors', title: `${e.nom} ${e.prenom} est arrivé(e) dans la promotion après cette évaluation : non concerné(e)` }, 'n.c.');
-    if (!modif || !k.actif) return h('td', { class: 'note' }, h('span', { class: classe(v) }, v));
-    const s = h('select', { class: classe(v), title: `${e.nom} ${e.prenom} · au clavier : 0 à 5, N = non évalué, Suppr = vider, Entrée = élève suivant`, 'data-cle': cle },
-      ['', '0', '1', '2', '3', '4', '5', 'NE'].map((o) => h('option', { value: o, selected: o === v }, o)));
-    // saisie au clavier : 0 à 5, N (non évalué), Suppr / Retour arrière (vider), Entrée (élève suivant), Maj+Entrée (précédent)
+    if (!modif || !k.actif) return h('td', { class: 'note' }, h('span', { class: classe(v) }, libNote(v)));
+    const s = h('select', { class: classe(v), title: `${e.nom} ${e.prenom} · au clavier : 0 à 5, virgule = + 0,5 (ex. 2 puis , → 2,5), N = non évalué, Suppr = vider, Entrée = élève suivant`, 'data-cle': cle },
+      ['', ...VALEURS_NOTE, 'NE'].map((o) => h('option', { value: o, selected: o === v }, libNote(o))));
+    // saisie au clavier : 0 à 5, virgule ou point (+ 0,5), N (non évalué), Suppr / Retour arrière (vider), Entrée (élève suivant), Maj+Entrée (précédent)
     s.addEventListener('keydown', (ev) => {
       const k2 = ev.key;
       const choisir = (val) => { ev.preventDefault(); if (s.value !== val) { s.value = val; s.dispatchEvent(new Event('change')); } };
       if (/^[0-5]$/.test(k2)) return choisir(k2);
+      if (k2 === ',' || k2 === '.' || k2 === ';') { const n = Number(s.value); return choisir(s.value !== '' && s.value !== 'NE' && n < 5 ? String(Math.floor(n) + 0.5) : s.value); }
       if (k2 === 'n' || k2 === 'N') return choisir('NE');
       if (k2 === 'Delete' || k2 === 'Backspace') return choisir('');
       if (k2 === 'Enter') {
