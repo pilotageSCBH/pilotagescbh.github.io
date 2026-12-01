@@ -329,7 +329,10 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       mats.map((m) => {
         const toutes = seancesDe(m), placees = placeesDe(m);
         return h('th', { class: 'col-mat', style: { '--couleur': m.couleur } }, h('div', { class: 'nom-mat' }, m.nom),
-          eleve ? null : h('div', { class: 'compte' }, `${toutes.filter((x) => placees.has(x.id)).length} / ${toutes.length} séances placées`));
+          eleve ? null : h('div', { class: 'compte' }, `${toutes.filter((x) => placees.has(x.id)).length} / ${toutes.length} séances placées`),
+          eleve || !avecDurees || !('duree_creneau' in m) ? null : h('button', { class: 'creneau-defaut', type: 'button', disabled: !ctx.peutMatiere(m.id),
+            title: ctx.peutMatiere(m.id) ? 'Durée du créneau par défaut de la matière (modifiable ensuite semaine par semaine)' : 'Durée du créneau par défaut (réglée par les enseignants de la matière)',
+            onclick: () => reglerCreneau(m) }, '⏱ ' + (m.duree_creneau ? heures(m.duree_creneau) + ' / sem.' : 'créneau ?')));
       }));
 
     const corps = [];
@@ -659,8 +662,10 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       z.addEventListener('click', (e) => e.stopPropagation());
       td.append(z);
     }
-    if (c?.duree_creneau) td.prepend(h('div', { class: 'duree-creneau', title: 'Durée du créneau cette semaine' + (sommeSemaine(c) ? ` · séances : ${heures(sommeSemaine(c))}` : '') },
-      '⏱ ' + heures(c.duree_creneau) + (sommeSemaine(c) ? ` · ${heures(sommeSemaine(c))} placées` : '')));
+    const cr = creneauDe(m, c);
+    if (!vac && cr && (c?.duree_creneau || idsCase(c).length)) td.prepend(h('div', { class: 'duree-creneau' + (c?.duree_creneau ? ' change' : '') + (sommeSemaine(c) > cr ? ' trop' : ''),
+      title: (c?.duree_creneau ? 'Durée du créneau changée pour cette semaine' : 'Durée du créneau par défaut de la matière') + (sommeSemaine(c) ? ` · séances : ${heures(sommeSemaine(c))}` : '') },
+      '⏱ ' + heures(cr) + (sommeSemaine(c) ? ` · ${heures(sommeSemaine(c))} placées` : '')));
     if (c?.note) td.append(h('div', { class: 'note-sem' }, c.note));
     if (modif && !vac && !cle && !c?.note) td.append(h('span', { class: 'ajout' }, '＋'));
     td.addEventListener('click', () => ouvrirCase(m, w));
@@ -700,6 +705,17 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     } catch (e) { erreur(e); }
   }
   // durée d'une séance dans une semaine (« · 2 h »), et total des séances de la semaine
+  // durée du créneau d'une semaine : celle de la semaine, sinon celle de la matière (script 55)
+  const creneauDe = (m, c) => Number(c?.duree_creneau) || Number(m.duree_creneau) || null;
+  async function reglerCreneau(m) {
+    const sel = h('select', { class: 'champ' }, h('option', { value: '' }, '— non précisée —'), HEURES.map((v) => h('option', { value: v, selected: Number(m.duree_creneau) === v }, heures(v))));
+    const ok = await fenetre(`${m.nom} · durée du créneau`, h('div', { class: 'formulaire' },
+      h('p', { class: 'aide large' }, 'Durée par défaut du créneau de la matière, chaque semaine. Elle se change au besoin pour une semaine (cliquez la case).'),
+      h('label', { class: 'large' }, 'Durée par défaut', sel)), [{ texte: 'Annuler', valeur: false }, { texte: 'Enregistrer', classe: 'principal', valeur: true }]);
+    if (!ok) return;
+    try { await db.rpc('regler_creneau', { m: m.id, h: sel.value ? Number(sel.value) : null }); m.duree_creneau = sel.value ? Number(sel.value) : null; toast('Durée de créneau enregistrée'); dessiner(); }
+    catch (e) { erreur(e); }
+  }
   const sommeSemaine = (c) => idsCase(c).reduce((t, id) => t + (Number(dureesDe(c)[id]) || 0), 0);
   function etiquetteDuree(c, x) {
     const v = Number(dureesDe(c)[x.id]); if (!v) return null;
@@ -784,14 +800,16 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     const durees = avecDurees ? [choix, ...autres].map(selDuree) : [];
     const avecDuree = (sel, i) => (avecDurees ? h('div', { class: 'seance-duree' }, sel, durees[i]) : sel);
     const reste = h('p', { class: 'aide reste-duree' });
-    const creneau = avecDurees ? h('select', { class: 'champ', disabled: !modif }, h('option', { value: '' }, '— non précisée —'), HEURES.map((v) => h('option', { value: v, selected: Number(c.duree_creneau) === v }, heures(v)))) : null;
+    const creneau = avecDurees ? h('select', { class: 'champ', disabled: !modif }, h('option', { value: '' }, m.duree_creneau ? `par défaut de la matière (${heures(Number(m.duree_creneau))})` : '— non précisée —'),
+      HEURES.map((v) => h('option', { value: v, selected: Number(c.duree_creneau) === v }, heures(v)))) : null;
+    const creneauEff = () => Number(creneau?.value) || Number(m.duree_creneau) || 0;
     const majReste = () => {
       if (!avecDurees) return;
       const l = [choix, ...autres].map((sel, i) => ({ x: seances.get(Number(sel.value)), d: Number(durees[i].value) || 0 })).filter((o) => o.x);
       const tot = l.reduce((t, o) => t + o.d, 0);
       vider(reste, l.map((o) => { const ail = placeAilleurs(m, o.x.id, w), max = Number(o.x.duree) || 0;
         return h('span', { class: max && ail + o.d > max ? 'trop' : '' }, `${num(o.x)} : ${heures(ail + o.d)} placées${max ? ' / ' + heures(max) + ' au séquençage' : ''}`); }),
-        creneau.value && tot ? h('span', { class: tot > Number(creneau.value) ? 'trop' : '' }, `Semaine : ${heures(tot)} / créneau de ${heures(Number(creneau.value))}`) : null);
+        creneauEff() && tot ? h('span', { class: tot > creneauEff() ? 'trop' : '' }, `Semaine : ${heures(tot)} / créneau de ${heures(creneauEff())}`) : null);
     };
     [choix, ...autres].forEach((sel, i) => sel.addEventListener('change', () => { if (durees[i]) durees[i].value = ''; majReste(); }));
     durees.forEach((d) => d.addEventListener('change', majReste)); creneau?.addEventListener('change', majReste);
@@ -879,7 +897,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
           for (const id of ids) { const x = seances.get(id), max = Number(x?.duree) || 0, tot = placeAilleurs(m, id, w) + (d[id] || 0);
             if (max && tot > max) throw new Error(`${num(x)} : ${heures(tot)} placées en tout, plus que les ${heures(max)} prévues au séquençage. Réduisez la durée.`); }
           const tot = Object.values(d).reduce((a, b) => a + b, 0);
-          if (creneau.value && tot > Number(creneau.value)) throw new Error(`Les séances de la semaine font ${heures(tot)}, plus que le créneau de ${heures(Number(creneau.value))}.`);
+          if (creneauEff() && tot > creneauEff()) throw new Error(`Les séances de la semaine font ${heures(tot)}, plus que le créneau de ${heures(creneauEff())}.`);
           nv = { ...nv, durees: d, duree_creneau: creneau.value ? Number(creneau.value) : null };
         }
         await enregistrerCases(m, [{ semaine: w, ...nv, note: note.value.trim() }]);

@@ -2626,3 +2626,7 @@ td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .reste-duree .trop { color: #A43327; font-weight: 700; }
 .duree-puce { color: var(--gris); font-weight: 600; white-space: nowrap; }
 .duree-creneau { font-size: 11px; font-weight: 700; color: #4E5F08; background: #EEF3D6; border-radius: 6px; padding: 1px 6px; margin-bottom: 3px; display: inline-block; }
+.creneau-defaut { margin-top: 4px; border: 1px solid rgba(255,255,255,.55); background: rgba(255,255,255,.18); color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 700; cursor: pointer; }
+.creneau-defaut:disabled { cursor: default; opacity: .85; }
+.duree-creneau.change { background: #FFF1D6; color: #8A4B00; }
+.duree-creneau.trop { background: #F8E1DE; color: #A43327; }
