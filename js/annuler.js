@@ -28,19 +28,32 @@ async function finEnregistrements() {
   for (let i = 0; i < 40 && document.querySelector('.champ.envoi'); i++) await new Promise((r) => setTimeout(r, 100));
 }
 
-export function boutonAnnuler(ctx, page) {
+// fort : bouton bien visible, avec le nombre d'actions annulables (jusqu'à 10 affichées) et le raccourci Ctrl+Z
+export function boutonAnnuler(ctx, page, { fort = false } = {}) {
   if (!ctx.peutEcrire()) return null;
   const tables = TABLES[page];
-  const b = h('button', { class: 'btn annuler', type: 'button', disabled: true, title: 'Aucune modification à annuler' }, '↶  Annuler');
-  const derniere = () => db.lire('journal', `qui=eq.${ctx.profil.id}&promotion_id=eq.${ctx.promo.id}&table_nom=in.(${tables.join(',')})`
-    + '&annule=is.false&annulation=is.false&order=id.desc&limit=1');
+  const compte = h('span', { class: 'compte-annuler' });
+  const b = h('button', { class: 'btn annuler' + (fort ? ' fort' : ''), type: 'button', disabled: true, title: 'Aucune modification à annuler' }, '↶  Annuler', compte);
+  const dernieres = () => db.lire('journal', `qui=eq.${ctx.profil.id}&promotion_id=eq.${ctx.promo.id}&table_nom=in.(${tables.join(',')})`
+    + `&annule=is.false&annulation=is.false&order=id.desc&limit=${fort ? 300 : 1}&select=tx,contexte`);
   const maj = async () => {
     try {
-      const [d] = await derniere();
+      const l = await dernieres(), d = l[0];
+      const n = new Set(l.map((x) => x.tx)).size;
       b.disabled = !d;
-      b.title = d ? `Annuler ma dernière modification : ${contexteLisible(ctx.promo, d.contexte)}` : 'Aucune modification à annuler sur cette page';
+      compte.textContent = fort && n ? ` (${n > 10 ? '10+' : n})` : '';
+      b.title = d ? `Annuler ma dernière modification : ${contexteLisible(ctx.promo, d.contexte)}${fort ? ' (Ctrl+Z). Cliquez plusieurs fois pour remonter jusqu’à 10 actions.' : ''}` : 'Aucune modification à annuler sur cette page';
     } catch { b.disabled = true; }
   };
+  if (fort) {
+    const clavier = (e) => {
+      if (!b.isConnected) { document.removeEventListener('keydown', clavier); return; }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !e.target.closest?.('input, textarea, select, [contenteditable]') && !document.querySelector('.fond-fenetre')) {
+        e.preventDefault(); if (!b.disabled) b.click();
+      }
+    };
+    document.addEventListener('keydown', clavier);
+  }
   b.addEventListener('click', async () => {
     b.disabled = true;
     try {

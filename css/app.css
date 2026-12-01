@@ -2610,3 +2610,19 @@ td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .depot-ajout.cible { background: var(--teal); color: #fff; }
 .depot-retrait { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; padding: 14px 28px; border: 2px dashed #C0392B; border-radius: 14px; background: #FBEDEA; color: #A43327; font-weight: 700; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
 .depot-retrait.cible { background: #C0392B; color: #fff; }
+
+/* progression : bouton Annuler bien visible (toujours à l'écran) */
+.btn.annuler.fort { position: fixed; right: 92px; bottom: 22px; z-index: 40; padding: 11px 20px; font-size: 15px; font-weight: 700; border-radius: 999px;
+  background: #F4A93B; border: 0; color: #3B2400; box-shadow: 0 6px 18px rgba(0,0,0,.2); }
+.btn.annuler.fort:not(:disabled):hover { background: #E8932A; }
+.btn.annuler.fort:disabled { background: #E8E3D8; color: #8A8270; opacity: 1; box-shadow: 0 3px 10px rgba(0,0,0,.08); }
+.compte-annuler { font-weight: 600; }
+@media print { .btn.annuler.fort { display: none; } }
+/* progression : durées */
+.seance-duree { display: flex; gap: 6px; align-items: center; }
+.seance-duree > select:first-child { flex: 1; min-width: 0; }
+.seance-duree .duree-sel { width: 96px; flex: none; }
+.reste-duree { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 2px 0 6px; }
+.reste-duree .trop { color: #A43327; font-weight: 700; }
+.duree-puce { color: var(--gris); font-weight: 600; white-space: nowrap; }
+.duree-creneau { font-size: 11px; font-weight: 700; color: #4E5F08; background: #EEF3D6; border-radius: 6px; padding: 1px 6px; margin-bottom: 3px; display: inline-block; }
