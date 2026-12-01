@@ -2657,3 +2657,7 @@ td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .formulaire label.choix-partage, .formulaire label.case-partage { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; text-align: left; grid-column: 1 / -1; font-weight: 500; }
 .formulaire label.choix-partage input, .formulaire label.case-partage input { width: auto; margin: 0; flex: none; }
 .formulaire .liste-partage, .formulaire .types-partage { grid-column: 1 / -1; }
+
+/* validation : explication de l'évaluation hors fiche contrat */
+.explication-hors-contrat { padding: 12px 14px; border-radius: 10px; background: #E8F1FB; border-left: 4px solid #3D84C6; font-size: 13.5px; }
+.explication-hors-contrat p { margin: 4px 0; }

@@ -59,7 +59,7 @@ export async function pageValidation(zone, _arg, ctx) {
       h('div', { class: 'actions-page' }, h('button', { class: 'btn', onclick: () => imprimer('A3 landscape') }, '🖶  Imprimer (A3 paysage)'))),
     h('p', { class: 'aide ecran' }, 'Meilleure évaluation obtenue dans les contrats sommatifs de toutes les matières (à égalité, la plus récente). Dans chaque case : niveau, date et matière ('
       + ctx.matieres.map((m) => `${codeMat(m)} ${m.nom}`).join(' · ') + ').'
-      + (manuelles ? (ctx.peutEcrire() ? ' Cliquez une case pour évaluer la compétence directement, sans fiche contrat (par exemple en entreprise) : la case est marquée d’un coin et de « ENT ».' : ' « ENT » : compétence évaluée directement, par exemple en entreprise.') : '')
+      + (manuelles ? (ctx.peutEcrire() ? ' Cliquer une case sert à évaluer la compétence HORS fiche contrat (par exemple observée en entreprise ou en stage) ; les notes des fiches contrats se saisissent dans les fiches contrats. Une case évaluée hors contrat est marquée d’un coin et de « ENT ».' : ' « ENT » : compétence évaluée directement, par exemple en entreprise.') : '')
       + (nbRed ? ' Élèves redoublants (R) : les compétences validées dans leur promotion d’origine sont reprises si elles sont meilleures (case hachurée, mention « N-1 »).' : '')),
     h('div', { class: 'tableau-validation' }, h('table', { class: 'validation' },
       h('thead', {},
@@ -78,7 +78,7 @@ export async function pageValidation(zone, _arg, ctx) {
           const modif = manuelles && ctx.peutEcrire();
           return h('td', { class: 'niv-' + nv.code.toLowerCase() + (c.code === premiereTransCode ? ' debut-trans' : '') + (b?.anterieur ? ' anterieur' : '') + (b?.manuel ? ' manuel' : '') + (modif ? ' cliquable' : ''),
             title: (b ? (b.manuel ? `${c.code} : ${nv.lib} · évaluée directement (${b.manuel.lieu || 'sans fiche contrat'})${b.manuel.commentaire ? ' · ' + b.manuel.commentaire : ''}`
-              : `${c.code} : ${nv.lib} (${arrondi(b.n)} / 5)${b.anterieur ? ` · obtenu dans la promotion ${b.promo}` : ''}`) : `${c.code} : non évaluée`) + (modif ? '\nCliquer pour évaluer directement (ex. en entreprise)' : ''),
+              : `${c.code} : ${nv.lib} (${arrondi(b.n)} / 5)${b.anterieur ? ` · obtenu dans la promotion ${b.promo}` : ''}`) : `${c.code} : non évaluée`) + (modif ? '\nCliquer pour évaluer cette compétence HORS fiche contrat (ex. observée en entreprise ou en stage)' : ''),
             onclick: modif ? () => evaluerDirectement(e, c) : null },
             h('b', {}, nv.code), b ? h('small', {}, jj(b.date)) : null, b ? h('small', {}, b.anterieur ? 'N-1' : b.mat) : null);
         });
@@ -102,17 +102,21 @@ export async function pageValidation(zone, _arg, ctx) {
     const actuel = b && !b.manuel ? `Meilleur niveau actuel : ${niveau(b.n).code} (${b.anterieur ? 'promotion ' + b.promo : 'fiche contrat ' + b.mat}${b.date ? ', ' + dateFr(b.date) : ''}). Le meilleur des deux niveaux est retenu.` : null;
     const boutons = [{ texte: 'Annuler', valeur: false }];
     if (m) boutons.unshift({ texte: 'Supprimer cette évaluation', classe: 'danger gauche', action: async () => { await db.supprimer('competences_manuelles', m.id); toast('Évaluation supprimée'); return 'maj'; } });
-    boutons.push({ texte: 'Enregistrer', classe: 'principal', action: async () => {
+    boutons.push({ texte: 'Enregistrer l’évaluation hors contrat', classe: 'principal', action: async () => {
       if (!choix) throw new Error('Choisissez un niveau : A, EVA ou NA.');
       await db.enregistrer('competences_manuelles', [{ promotion_id: ctx.promo.id, eleve_id: e.id, competence: c.code, niveau: choix, date_eval: date.value || null,
         lieu: lieu.value.trim() || 'Entreprise', commentaire: com.value.trim() }], 'eleve_id,competence');
       toast('Compétence évaluée'); return 'maj';
     } });
-    const r = await fenetre(`${c.code} · ${e.nom} ${e.prenom}`, h('div', { class: 'formulaire evaluer-direct' },
-      h('p', { class: 'aide large' }, h('b', {}, c.libelle), h('br'), 'Évaluation directe, sans fiche contrat : par exemple une compétence observée en entreprise ou en stage.'),
+    const r = await fenetre(`Évaluation hors fiche contrat · ${c.code} · ${e.nom} ${e.prenom}`, h('div', { class: 'formulaire evaluer-direct' },
+      h('div', { class: 'explication-hors-contrat large', style: { gridColumn: '1 / -1' } },
+        h('p', {}, h('b', {}, '🏭 Cette fenêtre sert à évaluer une compétence en dehors des fiches contrats'), ' : par exemple une compétence observée en entreprise, en stage, en PFMP ou sur un chantier, sans évaluation écrite.'),
+        h('p', {}, 'Les notes des fiches contrats ne se saisissent pas ici : elles se saisissent dans la fiche contrat de la séquence (Documents pédagogiques).'),
+        h('p', { class: 'gris' }, 'Le niveau choisi s’ajoute aux évaluations des fiches contrats : le meilleur est retenu. La case est alors marquée d’un coin bleu et de « ENT ».')),
+      h('p', { class: 'aide large' }, h('b', {}, `${c.code} · ${c.libelle}`)),
       actuel ? h('p', { class: 'info-partage large' }, actuel) : null,
       h('div', { class: 'large', style: { gridColumn: '1 / -1' } }, h('span', { class: 'lib-form' }, 'Niveau'), boutonsNiv),
-      h('label', {}, 'Date', date), h('label', {}, 'Lieu', lieu, h('datalist', { id: 'lieux-eval' }, ['Entreprise', 'Stage', 'PFMP', 'Chantier', 'Atelier'].map((x) => h('option', { value: x })))),
+      h('label', {}, 'Date de l’observation', date), h('label', {}, 'Lieu de l’évaluation', lieu, h('datalist', { id: 'lieux-eval' }, ['Entreprise', 'Stage', 'PFMP', 'Chantier', 'Atelier'].map((x) => h('option', { value: x })))),
       h('label', { class: 'large' }, 'Commentaire (visible des enseignants seulement)', com)), boutons, { large: true });
     if (r === 'maj') { try { await ctx.recharger(); } catch (x) { erreur(x); } }
   }
