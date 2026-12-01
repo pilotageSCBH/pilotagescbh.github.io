@@ -636,7 +636,7 @@ async function pageResultats(zone) {
     const groupes = [...new Set(crit.map((k) => k.groupe))].map((g) => ({ g, m: moy(crit.filter((k) => k.groupe === g)) }));
     const ms = groupes.filter((x) => x.m !== null);
     const s = c.sequence_id ? D.seqs.get(c.sequence_id) : null, m = D.mats.get(s?.matiere_id ?? c.matiere_id);
-    return { c, s, m, groupes, note: ms.length ? (ms.reduce((a, x) => a + x.m, 0) / ms.length) * 4 : null };
+    return { c, s, m, groupes, note: ms.length ? Math.ceil((ms.reduce((a, x) => a + x.m, 0) / ms.length) * 8 - 1e-9) / 2 : null };   // sur 20, arrondie au demi-point supérieur
   }).filter((x) => x.m && x.groupes.some((g) => g.m !== null));
   const evals = (D.evaluations || []).filter((v) => res.has(v.id) && res.get(v.id) !== '' && D.mats.get(v.matiere_id));
   // livret : meilleur niveau obtenu pour chaque compétence (contrats sommatifs)

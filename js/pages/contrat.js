@@ -20,6 +20,8 @@ export function niveau(n) {
 // notes d'un critère : 0 à 5 par demi-points (valeur enregistrée « 2.5 », affichée « 2,5 »), ou NE (non évalué)
 export const VALEURS_NOTE = ['0', '0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
 export const libNote = (v) => String(v ?? '').replace('.', ',');
+// note finale sur 20 d'une fiche contrat : moyenne sur 5 × 4, arrondie au demi-point supérieur (13,2 → 13,5 ; 13,5 → 13,5)
+export const sur20 = (f) => (f === null || f === undefined ? null : Math.ceil(f * 8 - 1e-9) / 2);
 export const arrondi = (n) => (n === null ? '' : String(Math.round(n * 10) / 10).replace('.', ','));
 // moyenne pondérée des notes (0 à 5) d'un élève sur une liste de critères ; null si aucune note chiffrée
 export function moyenne(criteres, notes, eleveId) {
@@ -128,7 +130,7 @@ export async function dessinerContrat(zone, opts) {
     }
     if (type === 'formatif') lignes.push(h('tr', { class: 'ligne-moy forte' }, h('td', { colspan: 2 }, libre ? 'RÉSULTAT GLOBAL (note / 5)' : 'OBJECTIF INTERMÉDIAIRE (note / 5)'), eleves.map((e) => n5(finale(e)))));
     lignes.push(h('tr', { class: 'ligne-finale' }, h('td', { colspan: 2 }, 'NOTE FINALE / 20'),
-      eleves.map((e) => { const f = finale(e); return h('td', { class: 'finale' }, f === null ? '—' : arrondi(f * 4)); })));
+      eleves.map((e) => { const f = finale(e); return h('td', { class: 'finale' }, f === null ? '—' : arrondi(sur20(f))); })));
 
     vider(zone,
       tete,
@@ -161,7 +163,7 @@ export async function dessinerContrat(zone, opts) {
   function graphiques(groupes, actifs, finale) {
     const SERIES = [{ nom: 'Acquis (A)', couleur: 'var(--g-a)' }, { nom: 'En voie (EVA)', couleur: 'var(--g-eva)' }, { nom: 'Non acquis (NA)', couleur: 'var(--g-na)' }, { nom: 'Non évalué', couleur: 'var(--g-ne)' }];
     const rang = (n) => (n === null ? 3 : ['A', 'EVA', 'NA'].indexOf(niveau(n).code));
-    const finales = eleves.map((e) => finale(e)).map((f) => (f === null ? null : f * 4));
+    const finales = eleves.map((e) => finale(e)).map((f) => (f === null ? null : sur20(f)));
     const T = [[0, 4], [4, 8], [8, 10], [10, 12], [12, 14], [14, 16], [16, 20.01]];
     return h('section', { class: 'graphiques ecran' },
       carteGraph(type === 'sommatif' ? 'Niveaux par compétence' : 'Niveaux par objectif', 'nombre d’élèves à chaque niveau', empileH(groupes.map((g) => {

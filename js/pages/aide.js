@@ -69,7 +69,7 @@ const SECTIONS = [
     ['Ce qui est automatique', "Matière, enseignant, promotion, effectif, volume, objectifs, compétences et savoirs sont repris du séquençage : pour les modifier, passez par le séquençage."],
     ['Fiche contrat sommatif', "Une rubrique par compétence de la séquence, avec les indicateurs de performance du référentiel comme critères. « ↻ Ajouter les compétences… » complète le contrat si le séquençage a changé."],
     ['Fiche contrat formatif', "Une rubrique par objectif opérationnel de la séance ; les critères sont les résultats attendus de la tâche citée [A1-T1], sinon deux critères à rédiger."],
-    ['Noter', "Pour chaque élève et chaque critère : 0 à 5, ou NE (non évalué). Les coefficients (case jaune) pondèrent la moyenne. Niveau : NA (moins de 2 / 5), EVA (2 à moins de 4), A (4 et plus) ; note finale sur 20."],
+    ['Noter', "Pour chaque élève et chaque critère : 0 à 5, ou NE (non évalué). Les coefficients (case jaune) pondèrent la moyenne. Niveau : NA (moins de 2 / 5), EVA (2 à moins de 4), A (4 et plus) ; note finale sur 20, arrondie au demi-point supérieur (13,2 → 13,5 ; 13,6 → 14), sur la fiche, son PDF, dans « Résultats et moyennes » (script 58) et dans l’espace élève."],
     ['Critères', "« ＋ critère » ajoute un critère à rédiger ; ✖ retire un critère (un critère du référentiel peut être remis : « voir les critères retirés »)."],
   ]],
   ['validation', 'Validation des compétences', [
