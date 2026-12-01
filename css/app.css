@@ -2630,3 +2630,17 @@ td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .creneau-defaut:disabled { cursor: default; opacity: .85; }
 .duree-creneau.change { background: #FFF1D6; color: #8A4B00; }
 .duree-creneau.trop { background: #F8E1DE; color: #A43327; }
+
+/* progression : autres éléments (évaluation, CCF, examen blanc, texte libre) */
+.puce.element { border-left-width: 4px; border-style: solid; background: #fff; }
+.puce.element.el-evaluation { border-left-color: #D4A017; background: #FFF8E6; }
+.puce.element.el-ccf { border-left-color: #C0392B; background: #FBEDEA; }
+.puce.element.el-examen { border-left-color: #7B5EA7; background: #F3EEF9; }
+.puce.element.el-texte { border-left-color: #8A9A98; background: #F2F4F4; }
+.elements-case { margin: 6px 0 8px; padding: 10px 12px; border: 1px dashed #C9D6D4; border-radius: 10px; }
+.liste-elements { list-style: none; margin: 6px 0; padding: 0; }
+.liste-elements li { padding: 4px 0; border-bottom: 1px solid #EEF1F0; }
+.liste-elements .lien { margin-left: 6px; }
+.elements-semaine { list-style: none; margin: 6px 0; padding: 0; }
+.elements-semaine li { padding: 3px 0; }
+.element-eleve .tete { font-weight: 600; }

@@ -36,6 +36,12 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
   const versCols = (ids) => Object.fromEntries(COLS.slice(0, maxSeances).map((k, i) => [k, ids[i] ?? null]));
   // durées (script 54) : durée de chaque séance dans la semaine { id: heures } et durée du créneau de la matière
   let avecDurees = false;
+  // autres éléments de la semaine (script 56) : évaluation, CCF, examen blanc, texte libre — nom, durée, description
+  let avecElements = false;
+  const TYPES_EL = { evaluation: ['📝', 'Évaluation'], ccf: ['🎓', 'CCF'], examen: ['📋', 'Examen blanc'], texte: ['✎', 'Texte libre'] };
+  const elementsDe = (c) => (Array.isArray(c?.elements) ? c.elements : []);
+  const dureeElements = (c) => elementsDe(c).reduce((t, e) => t + (Number(e.duree) || 0), 0);
+  const libElement = (e) => `${TYPES_EL[e.type]?.[1] || 'Élément'}${e.nom && e.nom !== TYPES_EL[e.type]?.[1] ? ' : ' + e.nom : ''}`;
   const dureesDe = (c) => (c?.durees && typeof c.durees === 'object' ? c.durees : {});
   const garderDurees = (d, ids) => Object.fromEntries(Object.entries(d).filter(([k]) => ids.includes(Number(k))));
   const avecD = (ligne, d) => (avecDurees ? { ...ligne, durees: d } : ligne);
@@ -52,6 +58,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       jours = new Map((d.jours || []).map((x) => [x.jour, x.evenement]));
       cases = new Map((d.cases || []).map((x) => [`${x.matiere_id}:${x.semaine}`, x]));
       maxSeances = (d.cases || []).some((x) => 'seance3_id' in x) ? 4 : 2;
+      avecElements = (d.cases || []).some((x) => 'elements' in x);
       sequences = new Map((d.sequences || []).map((x) => [x.id, x]));
       seances = new Map((d.seances || []).filter((x) => sequences.has(x.sequence_id)).map((x) => [x.id, { ...x, seq: sequences.get(x.sequence_id) }]));
       return;
@@ -70,6 +77,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     cases = new Map(c.map((x) => [`${x.matiere_id}:${x.semaine}`, x]));
     maxSeances = c.length ? ('seance3_id' in c[0] ? 4 : 2) : await db.lire('progression_cases', 'select=seance3_id&limit=1').then(() => 4).catch(() => 2);
     avecDurees = c.length ? 'durees' in c[0] : await db.lire('progression_cases', 'select=durees&limit=1').then(() => true).catch(() => false);
+    avecElements = c.length ? 'elements' in c[0] : await db.lire('progression_cases', 'select=elements&limit=1').then(() => true).catch(() => false);
     sequences = new Map(sq.map((x) => [x.id, x]));
     seances = new Map(se.map((x) => [x.id, { ...x, seq: sequences.get(x.sequence_id) }]));
   }
@@ -311,6 +319,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         h('div', { class: 'bascule' }, [0, 1].map((a) => h('button', { class: 'btn' + (a === annee ? ' principal' : ''),
           onclick: () => { annee = a; ecrire(CLE_AN, String(a)); garde.t = 0; garde.x = 0; dessiner(); } }, a === 0 ? '1re année' : '2e année'))),
         eleve ? null : boutonAnnuler(ctx, 'progression', { fort: true }),
+        !eleve && detail && ctx.enseigne(mats[0].id) ? h('button', { class: 'btn danger-texte', title: `Vider toute la progression de ${mats[0].nom} (cette promotion) pour repartir de zéro`, onclick: () => viergeMatiere(mats[0]) }, '⟲  Progression vierge') : null,
         eleve ? null : h('button', { class: 'btn', onclick: () => imprimer('A3 landscape') }, '🖶  Imprimer'),
         eleve ? null : h('button', { class: 'btn', onclick: () => telechargerPDF(mats) }, '⬇  PDF A3'),
         h('select', { class: 'champ choix-mat', onchange: (e) => { filtre = e.target.value; ecrire(CLE_MAT, filtre); dessiner(); } },
@@ -408,8 +417,9 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         mats: mats.map((m) => ({ ...m, code: ctx.codeMat(m) })),
         vacances: (w) => semaines.get(w)?.vacances || '', apprentis: (w) => semaines.get(w)?.apprentis || '',
         evenements: (w) => JOURS.map((_, k) => ({ k, ev: jours.get(w * 7 + k) || '' })).filter((x) => x.ev),
-        cle: (m, w) => cleDe(m, w), suite: (m, w) => estSuite(m, w), texte: (m, w) => caseDe(m, w)?.texte || '',
-        seance: (m, w) => { const x = seanceDe(m, w), ys = autresDe(m, w); return x ? { num: [x, ...ys].map(num).join(' + '), titre: [x, ...ys].map((y) => y.titre || '').join(' · '), seq: x.seq } : null; },
+        cle: (m, w) => cleDe(m, w) || (elementsDe(caseDe(m, w)).length ? 'e' + w : ''), suite: (m, w) => estSuite(m, w),
+        texte: (m, w) => [caseDe(m, w)?.texte, ...(seanceDe(m, w) ? [] : elementsDe(caseDe(m, w)).map(libElement))].filter(Boolean).join(' · '),
+        seance: (m, w) => { const x = seanceDe(m, w), ys = autresDe(m, w); return x ? { num: [x, ...ys].map(num).join(' + '), titre: [...[x, ...ys].map((y) => y.titre || ''), ...elementsDe(caseDe(m, w)).map(libElement)].join(' · '), seq: x.seq } : null; },
         compte: (m) => { const t = seancesDe(m), pl = placeesDe(m); return [t.filter((x) => pl.has(x.id)).length, t.length]; },
       }, logo);
       telecharger(nomFichier(`Progression_${P.libelle}.pdf`), new Blob([octets], { type: 'application/pdf' }));
@@ -523,7 +533,8 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
               e.preventDefault(); c.classList.remove('cible');
               const g = glisse; glisse = null;
               if (!g || g.m.id !== m.id) return;
-              if (g.seule) await ajouterA(m, w, g);
+              if (g.element) await deplacerElement(m, g.w, w, g.element);
+              else if (g.seule) await ajouterA(m, w, g);
               else if (g.nouvelle) { await inserer(m, w, 's' + g.nouvelle); await completerDuree(m, w, g.nouvelle); }
               else if (g.w !== w) await deplacer(m, g.w, w);
             });
@@ -653,12 +664,26 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     } else if (c?.seance_id) {
       td.append(h('div', { class: 'puce libre' }, 'Séance supprimée du séquençage'));
     }
+    // autres éléments de la semaine (évaluation, CCF, examen blanc, texte libre) : ils restent sur leur semaine quand les séances se décalent
+    for (const el of elementsDe(c)) {
+      const [ico] = TYPES_EL[el.type] || ['•'];
+      const pe = h('div', { class: 'puce element el-' + (el.type || 'texte'), draggable: modif && !vac ? 'true' : null,
+        title: `${libElement(el)}${el.duree ? ' · ' + heures(Number(el.duree)) : ''}${el.description ? '\n' + el.description : ''}${modif ? '\n(glissez pour le déplacer vers une autre semaine)' : ''}` },
+        h('span', { class: 'ico-el' }, ico), ' ', h('b', {}, el.nom || TYPES_EL[el.type]?.[1] || ''), el.duree ? h('small', { class: 'duree-puce' }, ' · ' + heures(Number(el.duree))) : null,
+        detail && el.description ? h('div', { class: 'obj' }, el.description) : null);
+      if (eleve) pe.addEventListener('click', (e) => { e.stopPropagation(); voirElement(el); });
+      if (modif && !vac) {
+        glisserDepuis(pe, m, w, null, null, el.id);
+        pe.append(h('button', { class: 'retirer-puce', type: 'button', title: 'Retirer de la semaine', onclick: async (e) => { e.stopPropagation(); await majElements(m, w, elementsDe(c).filter((x) => x.id !== el.id), 'Élément retiré'); } }, '✖'));
+      }
+      td.append(pe);
+    }
     // pendant un glisser : zone « ＋ Ajouter à cette semaine » sur une case qui a déjà des séances (sans rien décaler)
     if (se && modif && !vac && idsCase(c).length < maxSeances) {
       const z = h('div', { class: 'depot-ajout', title: 'Déposez ici pour ajouter la séance à cette semaine, à côté de celles qui y sont déjà' }, '＋ Ajouter à cette semaine');
       z.addEventListener('dragover', (e) => { if (glisse && glisse.m.id === m.id) { e.preventDefault(); e.stopPropagation(); z.classList.add('cible'); td.classList.remove('cible'); } });
       z.addEventListener('dragleave', () => z.classList.remove('cible'));
-      z.addEventListener('drop', async (e) => { e.preventDefault(); e.stopPropagation(); z.classList.remove('cible'); const g = glisse; glisse = null; if (g && g.m.id === m.id) await ajouterA(m, w, g); });
+      z.addEventListener('drop', async (e) => { e.preventDefault(); e.stopPropagation(); z.classList.remove('cible'); const g = glisse; glisse = null; if (g && g.m.id === m.id) await (g.element ? deplacerElement(m, g.w, w, g.element) : ajouterA(m, w, g)); });
       z.addEventListener('click', (e) => e.stopPropagation());
       td.append(z);
     }
@@ -676,7 +701,8 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         e.preventDefault(); td.classList.remove('cible');
         const g = glisse; glisse = null;
         if (!g || g.m.id !== m.id) return;
-        if (g.seule) await ajouterA(m, w, g);
+        if (g.element) await deplacerElement(m, g.w, w, g.element);
+        else if (g.seule) await ajouterA(m, w, g);
         else if (g.nouvelle) { await inserer(m, w, 's' + g.nouvelle); await completerDuree(m, w, g.nouvelle); }
         else if (g.w !== w) await deplacer(m, g.w, w);
       });
@@ -717,7 +743,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     try { await db.rpc('regler_creneau', { m: m.id, h: sel.value ? Number(sel.value) : null }); m.duree_creneau = sel.value ? Number(sel.value) : null; toast('Durée de créneau enregistrée'); dessiner(); }
     catch (e) { erreur(e); }
   }
-  const sommeSemaine = (c) => idsCase(c).reduce((t, id) => t + (Number(dureesDe(c)[id]) || 0), 0);
+  const sommeSemaine = (c) => idsCase(c).reduce((t, id) => t + (Number(dureesDe(c)[id]) || 0), 0) + dureeElements(c);
   function etiquetteDuree(c, x) {
     const v = Number(dureesDe(c)[x.id]); if (!v) return null;
     return h('small', { class: 'duree-puce', title: `Durée cette semaine${x.duree ? ` (séance de ${heures(Number(x.duree))} au séquençage)` : ''}` }, ' · ' + heures(v));
@@ -730,7 +756,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
   const dureeEff = (m, c, id) => { const v = Number(dureesDe(c)[id]); if (v) return v;
     const n = [...cases.values()].filter((k) => k.matiere_id === m.id && idsCase(k).includes(id)).length; return n === 1 ? Number(seances.get(id)?.duree) || 0 : 0; };
   const libreDe = (m, w, sauf) => { const c = caseDe(m, w), cr = creneauDe(m, c) || 8;
-    return Math.max(0, cr - idsCase(c).filter((x) => x !== sauf).reduce((t, x) => t + dureeEff(m, c, x), 0)); };
+    return Math.max(0, cr - idsCase(c).filter((x) => x !== sauf).reduce((t, x) => t + dureeEff(m, c, x), 0) - dureeElements(c)); };
   const peutRecevoir = (m, w, id) => { const c = caseDe(m, w); return !(c?.texte && !idsCase(c).length) && !bloquee(m, w) && (idsCase(c).includes(id) || idsCase(c).length < maxSeances); };
   async function poserDuree(m, w, id, d) {
     const c = caseDe(m, w), ids = idsCase(c).includes(id) ? idsCase(c) : [...idsCase(c), id];
@@ -778,6 +804,46 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     } catch (e) { erreur(e); }
     dessiner();
   }
+  // repartir d'une progression vierge pour une matière (toutes ses semaines, cette promotion), après confirmation
+  async function viergeMatiere(m) {
+    const n = [...cases.values()].filter((c) => c.matiere_id === m.id).length;
+    if (!n) { toast(`La progression de ${m.nom} est déjà vierge`); return; }
+    const nb = placeesDe(m).size;
+    if (!(await confirmer('Repartir d’une progression vierge', `Vider toute la progression de ${m.nom} pour la promotion ${P.libelle} ? ${nb ? `Ses ${nb} séance(s) placée(s) retournent dans « Séances à placer » ; ` : ''}les évaluations, CCF, examens blancs, textes, notes, durées et blocages de ses semaines sont effacés. Le séquençage et les autres matières ne changent pas. (Le bouton « ↶ Annuler » peut tout remettre.)`, 'Vider la progression'))) return;
+    try {
+      await db.supprimer('progression_cases', m.id, `promotion_id=eq.${P.id}&matiere_id`);
+      for (const k of [...cases.keys()]) if (cases.get(k).matiere_id === m.id) cases.delete(k);
+      toast(`Progression de ${m.nom} vidée`); dessiner();
+    } catch (e) { erreur(e); }
+  }
+  // éléments : enregistrer ceux d'une semaine, en déplacer un, le consulter
+  async function majElements(m, w, liste, message) {
+    try { await enregistrerCases(m, [{ semaine: w, elements: liste }]); if (message) toast(message); dessiner(); } catch (e) { erreur(e); }
+  }
+  async function deplacerElement(m, de, vers, id) {
+    if (de === vers) return;
+    const el = elementsDe(caseDe(m, de)).find((x) => x.id === id); if (!el) return;
+    try {
+      await enregistrerCases(m, [{ semaine: de, elements: elementsDe(caseDe(m, de)).filter((x) => x.id !== id) }, { semaine: vers, elements: [...elementsDe(caseDe(m, vers)), el] }]);
+      toast(`${libElement(el)} déplacé en S${semaineIso(lundi(vers))}`); dessiner();
+    } catch (e) { erreur(e); }
+  }
+  function voirElement(el) {
+    fenetre(libElement(el), h('div', { class: 'formulaire' }, el.duree ? h('p', {}, h('b', {}, 'Durée : '), heures(Number(el.duree))) : null,
+      el.description ? h('p', { class: 'texte-maison' }, el.description) : h('p', { class: 'gris' }, 'Pas de description.')), [{ texte: 'Fermer', classe: 'principal', valeur: true }]);
+  }
+  // fenêtre d'un élément (nouveau ou à modifier) : nom, durée, description
+  async function editerElement(type, el = {}) {
+    const [ico, nomType] = TYPES_EL[type] || TYPES_EL.texte;
+    const nom = h('input', { class: 'champ', value: el.nom ?? (type === 'texte' ? '' : nomType), placeholder: type === 'texte' ? 'ex. Révisions, intervenant, visite…' : 'ex. ' + nomType + ' séquence 2' });
+    const duree = h('select', { class: 'champ' }, h('option', { value: '' }, '— non précisée —'), DEMI.map((v) => h('option', { value: v, selected: Number(el.duree) === v }, heures(v))));
+    const desc = h('textarea', { class: 'champ', rows: 4, placeholder: 'Description (contenu, consignes, matériel, salle…)' }); desc.value = el.description || '';
+    const ok = await fenetre(`${ico} ${el.id ? 'Modifier' : 'Ajouter'} : ${nomType}`, h('div', { class: 'formulaire' },
+      h('label', { class: 'large' }, 'Nom', nom), h('label', {}, 'Durée', duree), h('label', { class: 'large' }, 'Description', desc)),
+      [{ texte: 'Annuler', valeur: false }, { texte: el.id ? 'Enregistrer' : 'Ajouter', classe: 'principal', action: () => { if (!nom.value.trim()) throw new Error('Donnez un nom.'); return true; } }]);
+    if (!ok) return null;
+    return { id: el.id || 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), type, nom: nom.value.trim().slice(0, 200), duree: duree.value ? Number(duree.value) : null, description: desc.value.trim().slice(0, 2000) };
+  }
   // retirer une seule séance d'une semaine qui en a plusieurs : les autres restent
   async function retirerUne(m, w, id) {
     const c = caseDe(m, w); if (!c) return;
@@ -797,6 +863,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       e.preventDefault(); const g = glisse; glisse = null; b.remove(); zone.classList.remove('en-glisse');
       if (!g || g.nouvelle || g.w === null || g.w === undefined) return;
       const c = caseDe(g.m, g.w); if (!c) return;
+      if (g.element) { await majElements(g.m, g.w, elementsDe(c).filter((x) => x.id !== g.element), 'Élément retiré de cette semaine'); return; }
       const n = idsCase(c).length, reste = g.seule ? idsCase(c).filter((id) => id !== g.seule) : [];
       try {
         await enregistrerCases(g.m, [avecD({ semaine: g.w, ...versCols(reste), texte: reste.length ? c.texte || '' : '', ...('bloquee' in c ? { bloquee: reste.length ? !!c.bloquee : false } : {}) }, garderDurees(dureesDe(c), reste))]);
@@ -806,9 +873,9 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     return b;
   }
   // seule : une séance seule (2e à 4e séance d'une case) qui rejoint une autre semaine sans emporter les autres
-  function glisserDepuis(el, m, w, nouvelle = null, seule = null) {
+  function glisserDepuis(el, m, w, nouvelle = null, seule = null, element = null) {
     el.addEventListener('dragstart', (e) => {
-      glisse = { m, w: typeof w === 'function' ? w() : w, nouvelle, seule }; el.classList.add('glisse');
+      glisse = { m, w: typeof w === 'function' ? w() : w, nouvelle, seule, element }; el.classList.add('glisse');
       setTimeout(() => { zone.classList.add('en-glisse'); if (!nouvelle) document.body.append(barreRetrait()); }, 0);   // après le début du glisser (sinon Chrome l'annule)
       e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'seance'); e.stopPropagation(); });
     el.addEventListener('dragend', () => { el.classList.remove('glisse'); zone.classList.remove('en-glisse'); document.querySelector('.depot-retrait')?.remove(); zone.querySelectorAll('.cible').forEach((x) => x.classList.remove('cible')); });
@@ -863,7 +930,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     const majReste = () => {
       if (!avecDurees) return;
       const l = [choix, ...autres].map((sel, i) => ({ x: seances.get(Number(sel.value)), d: Number(durees[i].value) || 0 })).filter((o) => o.x);
-      const tot = l.reduce((t, o) => t + o.d, 0);
+      const tot = l.reduce((t, o) => t + o.d, 0) + els.reduce((t, e) => t + (Number(e.duree) || 0), 0);
       vider(reste, l.map((o) => { const ail = placeAilleurs(m, o.x.id, w), max = Number(o.x.duree) || 0;
         return h('span', { class: max && ail + o.d > max ? 'trop' : '' }, `${num(o.x)} : ${heures(ail + o.d)} placées${max ? ' / ' + heures(max) + ' au séquençage' : ''}`); }),
         creneauEff() && tot ? h('span', { class: tot > creneauEff() ? 'trop' : '' }, `Semaine : ${heures(tot)} / créneau de ${heures(creneauEff())}`) : null);
@@ -879,6 +946,18 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     };
     autres.forEach((sel) => sel.addEventListener('change', majZone2));
     const libre = h('input', { class: 'champ', value: c.seance_id ? '' : (c.texte || ''), placeholder: 'ex. révisions, évaluation, intervenant…', readonly: !modif });
+    // autres éléments de la semaine (enregistrés avec le bouton Enregistrer de la fenêtre)
+    let els = elementsDe(c).map((e) => ({ ...e }));
+    const zoneEls = h('div', { class: 'elements-case' });
+    const dessinerEls = () => vider(zoneEls,
+      h('div', { class: 'lib-form' }, 'Autres éléments de la semaine'),
+      els.length ? h('ul', { class: 'liste-elements' }, els.map((e) => h('li', {}, h('span', {}, `${TYPES_EL[e.type]?.[0] || '•'} `, h('b', {}, e.nom), e.duree ? ` · ${heures(Number(e.duree))}` : ''),
+        e.description ? h('small', { class: 'gris' }, ' — ' + (e.description.length > 80 ? e.description.slice(0, 79) + '…' : e.description)) : null,
+        modif && !verrouEls ? [h('button', { class: 'lien petit', type: 'button', onclick: async () => { const n = await editerElement(e.type, e); if (n) { els = els.map((x) => (x.id === e.id ? n : x)); dessinerEls(); majReste(); } } }, '✎'),
+          h('button', { class: 'lien petit', type: 'button', onclick: () => { els = els.filter((x) => x.id !== e.id); dessinerEls(); majReste(); } }, '✖')] : null))) : null,
+      modif && !verrouEls ? h('div', { class: 'boutons-detail' }, Object.entries(TYPES_EL).map(([t, [ico, nomT]]) => h('button', { class: 'btn petit', type: 'button',
+        onclick: async () => { const n = await editerElement(t); if (n) { els.push(n); dessinerEls(); majReste(); } } }, `＋ ${ico} ${nomT}`))) : null);
+    const verrouEls = false;
     const note = h('textarea', { class: 'champ', rows: 3, placeholder: 'Note de la semaine (visible par tous)', readonly: !modif });
     note.value = c.note || '';
     const infos = h('div', { class: 'infos-seance' });
@@ -896,7 +975,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       ] : []);
     };
     choix.addEventListener('change', () => { if (choix.value) libre.value = ''; majReste(); autres.forEach((sel) => { if (sel.value === choix.value) sel.value = ''; }); majZone2(); montrer(); });
-    majZone2(); majReste();
+    majZone2(); majReste(); dessinerEls();
     libre.addEventListener('input', () => { if (libre.value) { choix.value = ''; autres.forEach((sel) => { sel.value = ''; }); majZone2(); montrer(); } });
     montrer();
     const boutons = [];
@@ -911,6 +990,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       boutons.push({ texte: 'Annuler', valeur: false });
       boutons.push({ texte: 'Enregistrer', classe: 'principal', action: async () => {
         if (note.value.trim() !== (c.note || '')) await enregistrerCases(m, [{ semaine: w, note: note.value.trim() }]);
+        if (avecElements && JSON.stringify(els) !== JSON.stringify(elementsDe(c))) await enregistrerCases(m, [{ semaine: w, elements: els }]);
         if (!cbVerrou.checked) await basculerBlocage(m, w, false); else toast('Enregistré');
         dessiner(); return true;
       } });
@@ -949,11 +1029,12 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         const sels = [choix, ...autres], ids = sels.map((sel) => sel.value).filter(Boolean).map(Number);
         if (new Set(ids).size < ids.length) throw new Error('Choisissez des séances différentes.');
         let nv = ids.length ? { ...versCols(ids), texte: '' } : { ...versCols([]), texte: libre.value.trim() };
+        if (avecElements) nv = { ...nv, elements: els };
         if (avecDurees) {
           const d = {}; sels.forEach((sel, i) => { if (sel.value && durees[i].value) d[sel.value] = Number(durees[i].value); });
           for (const id of ids) { const x = seances.get(id), max = Number(x?.duree) || 0, tot = placeAilleurs(m, id, w) + (d[id] || 0);
             if (max && tot > max) throw new Error(`${num(x)} : ${heures(tot)} placées en tout, plus que les ${heures(max)} prévues au séquençage. Réduisez la durée.`); }
-          const tot = Object.values(d).reduce((a, b) => a + b, 0);
+          const tot = Object.values(d).reduce((a, b) => a + b, 0) + els.reduce((t, e) => t + (Number(e.duree) || 0), 0);
           if (creneauEff() && tot > creneauEff()) throw new Error(`Les séances de la semaine font ${heures(tot)}, plus que le créneau de ${heures(creneauEff())}.`);
           nv = { ...nv, durees: d, duree_creneau: creneau.value ? Number(creneau.value) : null };
         }
@@ -970,7 +1051,9 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     await fenetre(`${m.nom} · ${libSemaine(w)}`, h('div', { class: 'formulaire etroit' },
       vac ? h('p', { class: 'aide' }, `Semaine « ${vac} » : pas de séance.`) : null,
       !modif ? h('p', { class: 'aide' }, 'Consultation seule : vous n’enseignez pas cette matière.') : null,
-      vac ? null : h('label', {}, 'Séance', avecDuree(choix, 0)), vac ? null : zone2, vac || !avecDurees ? null : reste, vac ? null : h('label', {}, 'ou texte libre', libre),
+      vac ? null : h('label', {}, 'Séance', avecDuree(choix, 0)), vac ? null : zone2, vac || !avecDurees ? null : reste,
+      vac || (avecElements && !c.texte) ? null : h('label', {}, 'ou texte libre', libre),
+      vac || !avecElements ? null : zoneEls,
       vac || !avecDurees ? null : h('label', {}, 'Durée du créneau de la matière cette semaine', creneau),
       zoneVerrou, h('label', {}, 'Note', note), infos, outils, com?.el), boutons, { large: true });
     if (com?.change()) dessiner();

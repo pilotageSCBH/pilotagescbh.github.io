@@ -191,7 +191,9 @@ async function pageSemaine(zone, arg) {
   const cases = (D.progression_cases || []).filter((c) => c.semaine === w);
   const ids = cases.flatMap((c) => [c.seance_id, c.seance2_id, c.seance3_id, c.seance4_id]).filter(Boolean);
   const seances = ids.map((id) => D.seances.get(id)).filter((x) => x && !x.futur);
-  const parMat = [...new Set(seances.map((x) => x.mat?.id))].map((id) => D.mats.get(id)).filter(Boolean).sort((a, b) => a.ordre - b.ordre);
+  // autres éléments de la semaine (évaluation, CCF, examen blanc, texte libre)
+  const elsDe = (mid) => cases.filter((c) => c.matiere_id === mid).flatMap((c) => c.elements || []);
+  const parMat = [...new Set([...seances.map((x) => x.mat?.id), ...cases.filter((c) => (c.elements || []).length).map((c) => c.matiere_id)])].map((id) => D.mats.get(id)).filter(Boolean).sort((a, b) => a.ordre - b.ordre);
   const evts = Array.from({ length: 7 }, (_, k) => [k, jours.get(w * 7 + k)]).filter(([, e]) => e);
   const apprenti = D.eleve.statut === 'Apprenti';
   // annonces des enseignants (script 39) : chargées à part, la semaine s'affiche sans les attendre
@@ -215,7 +217,10 @@ async function pageSemaine(zone, arg) {
         seances.filter((x) => x.mat?.id === m.id).map((x) => h('div', { class: 'seance-eleve' },
           h('div', { class: 'tete' }, h('b', {}, etiquette(x)), ' ', x.titre || 'Séance', x.duree ? h('small', { class: 'gris' }, ' · ' + heures(x.duree)) : null),
           x.objectif_inter ? h('p', { class: 'objectif' }, x.objectif_inter) : null,
-          puceDocs(x).length ? h('div', { class: 'docs-seance' }, puceDocs(x)) : h('p', { class: 'sans-docs' }, 'Pas encore de document pour cette séance.'))))))
+          puceDocs(x).length ? h('div', { class: 'docs-seance' }, puceDocs(x)) : h('p', { class: 'sans-docs' }, 'Pas encore de document pour cette séance.'))),
+        elsDe(m.id).map((e) => h('div', { class: 'seance-eleve element-eleve el-' + (e.type || 'texte') },
+          h('div', { class: 'tete' }, { evaluation: '📝 ', ccf: '🎓 ', examen: '📋 ', texte: '✎ ' }[e.type] || '• ', h('b', {}, e.nom || ''), e.duree ? h('small', { class: 'gris' }, ' · ' + heures(Number(e.duree))) : null),
+          e.description ? h('p', { class: 'objectif' }, e.description) : null)))))
         : h('p', { class: 'vide' }, sem.vacances ? 'Vacances : pas de séance.' : 'Aucune séance placée cette semaine dans la progression.')),
     w !== wAuj ? blocTravauxSemaine(w, seances) : null, // la semaine en cours : déjà dans « À faire »
     h('section', {}, h('h2', { class: 'titre-section' }, 'Prochaines évaluations'), listeEvaluations()));

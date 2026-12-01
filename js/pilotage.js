@@ -83,7 +83,7 @@ async function lireSuivi(ctx) {
     semaines: new Map(semainesL.map((s) => [s.semaine, s])), jours: new Map(joursL.map((j) => [j.jour, j.evenement])),
     // une case à plusieurs séances (jusqu'à 4) compte comme autant de placements (copies avec la 2e, 3e, 4e séance)
     cases: casesL.concat(casesL.filter((c) => c.seance_id).flatMap((c) => ['seance2_id', 'seance3_id', 'seance4_id'].filter((k) => c[k])
-      .map((k) => ({ ...c, seance_id: c[k], seance2_id: null, seance3_id: null, seance4_id: null, texte: '', note: '', deuxieme: true })))), fiches: new Map(fiches.map((f) => [f.seance_id, f])),
+      .map((k) => ({ ...c, seance_id: c[k], seance2_id: null, seance3_id: null, seance4_id: null, texte: '', note: '', elements: [], deuxieme: true })))), fiches: new Map(fiches.map((f) => [f.seance_id, f])),
     noteesContrats: new Set((sommes || []).map((r) => r.contrat_id)), noteesEvals: new Set(resultats.map((r) => r.evaluation_id)),
     faites: realisees ? new Map(realisees.map((r) => [r.seance_id, r])) : null,
   };

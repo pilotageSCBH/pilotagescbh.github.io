@@ -28,7 +28,7 @@ export async function pageSemaine(zone, arg, ctx) {
     // séances de la semaine, par matière
     const blocs = mats.flatMap((m) => D.cases.filter((k) => k.matiere_id === m.id && k.semaine === w).map((c) => {
       const x = c?.seance_id ? D.seances.get(c.seance_id) : null;
-      if (!c || (!x && !c.texte && !c.note)) return null;
+      if (!c || (!x && !c.texte && !c.note && !(c.elements || []).length)) return null;
       const prec = x ? D.cases.find((k) => k.matiere_id === m.id && k.seance_id === x.id && k.semaine < w) : null;
       return { m, c, x, suite: !!prec };
     })).filter(Boolean);
@@ -73,7 +73,10 @@ export async function pageSemaine(zone, arg, ctx) {
           blocs.length ? blocs.map(({ m, c, x, suite }) => h('article', { class: 'seance-semaine', style: { '--couleur': m.couleur } },
             h('div', { class: 'tete' }, h('span', { class: 'mat' }, m.nom), x ? h('span', { class: 'num' }, `${ctx.codeMat(m)} ${x.seq.numero}.${x.numero}`) : null,
               suite ? h('span', { class: 'suite' }, 'suite') : null, x?.duree ? h('span', { class: 'duree' }, heures(Number(x.duree))) : null),
-            x ? h('h3', {}, x.titre || 'Séance sans titre') : h('h3', {}, c.texte),
+            x ? h('h3', {}, x.titre || 'Séance sans titre') : c.texte ? h('h3', {}, c.texte) : null,
+            (c.elements || []).length ? h('ul', { class: 'elements-semaine' }, c.elements.map((e) => h('li', { title: e.description || '' },
+              { evaluation: '📝 ', ccf: '🎓 ', examen: '📋 ', texte: '✎ ' }[e.type] || '• ', h('b', {}, e.nom || ''), e.duree ? ` · ${heures(Number(e.duree))}` : '',
+              e.description ? h('div', { class: 'gris petit' }, e.description) : null))) : null,
             x?.objectif_inter ? h('p', {}, resume(x.objectif_inter, 220)) : null,
             c.note ? h('p', { class: 'note-sem' }, '🗒  ' + c.note) : null,
             x ? h('div', { class: 'liens' }, h('a', { href: lienFiche(x) }, '▶ Fiche de déroulement'), h('a', { href: `#/fiches/${x.seq.id}:formatif-${x.id}` }, '▶ Fiche contrat formatif'),
