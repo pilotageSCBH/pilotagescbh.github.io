@@ -62,9 +62,9 @@ async function donnees(force = false) {
   if (P0) {
     const wc = semaineActuelle(P0.annee_debut), cases = r.progression_cases || [];
     const prochaine = new Map();
-    for (const c of cases) if ((c.seance_id || c.seance2_id) && c.semaine > wc && !(prochaine.get(c.matiere_id) <= c.semaine)) prochaine.set(c.matiere_id, c.semaine);
+    for (const c of cases) if ((c.seance_id || c.seance2_id || c.seance3_id || c.seance4_id) && c.semaine > wc && !(prochaine.get(c.matiere_id) <= c.semaine)) prochaine.set(c.matiere_id, c.semaine);
     const ok = new Set(), places = new Set();
-    for (const c of cases) for (const id of [c.seance_id, c.seance2_id]) if (id) {
+    for (const c of cases) for (const id of [c.seance_id, c.seance2_id, c.seance3_id, c.seance4_id]) if (id) {
       places.add(id);
       if (c.semaine <= wc || c.semaine === prochaine.get(c.matiere_id)) ok.add(id);
     }
@@ -189,7 +189,7 @@ async function pageSemaine(zone, arg) {
   const sem = (D.progression_semaines || []).find((s) => s.semaine === w) || {};
   const jours = new Map((D.progression_jours || []).map((j) => [j.jour, j.evenement]));
   const cases = (D.progression_cases || []).filter((c) => c.semaine === w);
-  const ids = cases.flatMap((c) => [c.seance_id, c.seance2_id]).filter(Boolean);
+  const ids = cases.flatMap((c) => [c.seance_id, c.seance2_id, c.seance3_id, c.seance4_id]).filter(Boolean);
   const seances = ids.map((id) => D.seances.get(id)).filter((x) => x && !x.futur);
   const parMat = [...new Set(seances.map((x) => x.mat?.id))].map((id) => D.mats.get(id)).filter(Boolean).sort((a, b) => a.ordre - b.ordre);
   const evts = Array.from({ length: 7 }, (_, k) => [k, jours.get(w * 7 + k)]).filter(([, e]) => e);
@@ -265,7 +265,7 @@ async function pageEpreuvesEleve(zone) {
 const isoJour = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 // semaines où la séance est placée dans la progression
 function semainesSeance(id) {
-  return [...new Set((D.progression_cases || []).filter((c) => c.seance_id === id || c.seance2_id === id).map((c) => c.semaine))].sort((a, b) => a - b);
+  return [...new Set((D.progression_cases || []).filter((c) => [c.seance_id, c.seance2_id, c.seance3_id, c.seance4_id].includes(id)).map((c) => c.semaine))].sort((a, b) => a - b);
 }
 // échéance d'un travail : la date saisie par l'enseignant, sinon déduite de la progression (travail préparatoire : la
 // semaine de la séance ; devoirs : la semaine suivante). { date (lundi si déduite), fin (dernier jour utile), exacte, w }
@@ -400,7 +400,7 @@ async function pageFormation(zone, arg) {
   const m = mats.find((x) => String(x.id) === argMat) || mats[0];
   const Y = D.P.annee_debut;
   const semainesDe = new Map();
-  for (const c of D.progression_cases || []) for (const id of [c.seance_id, c.seance2_id]) if (id) semainesDe.set(id, (semainesDe.get(id) || []).concat(c.semaine));
+  for (const c of D.progression_cases || []) for (const id of [c.seance_id, c.seance2_id, c.seance3_id, c.seance4_id]) if (id) semainesDe.set(id, (semainesDe.get(id) || []).concat(c.semaine));
   vider(zone, entete('🧱  Ma formation', `Promotion ${D.P.libelle} · séquences et séances de chaque matière`),
     mats.length ? h('nav', { class: 'onglets' }, mats.map((x) => h('a', { href: '#/formation/' + x.id, class: x === m ? 'actif' : '', style: { '--couleur': x.couleur } }, x.nom))) : null,
     !m ? h('p', { class: 'vide' }, 'Le séquençage n’est pas encore saisi.')
@@ -439,7 +439,7 @@ async function pageSeance(zone, arg) {
   if (!x) { vider(zone, h('p', { class: 'vide' }, 'Séance introuvable.'), h('a', { class: 'btn', href: '#/progression' }, '← Calendrier de ma formation')); return; }
   const m = x.mat, sq = x.seq, Y = D.P.annee_debut;
   const libC = new Map((D.competences || []).map((c) => [c.code, c])), libS = new Map((D.savoirs || []).map((c) => [c.code, c]));
-  const semaines = (D.progression_cases || []).filter((c) => c.seance_id === x.id || c.seance2_id === x.id).map((c) => c.semaine).sort((a, b) => a - b);
+  const semaines = (D.progression_cases || []).filter((c) => [c.seance_id, c.seance2_id, c.seance3_id, c.seance4_id].includes(x.id)).map((c) => c.semaine).sort((a, b) => a - b);
   const quand = semaines.length ? semaines.map((w) => 'semaine du ' + lundi(Y, w).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' })).join(', ') : 'pas encore placée dans le calendrier';
   const cours = (x.cours_lies || []).map((c) => D.docs.get(c.id)).filter(Boolean);
   const codes = (liste, lib) => (liste || []).length ? h('ul', { class: 'codes-seance' }, liste.map((k) => h('li', {}, h('b', {}, k), ' ', lib.get(k)?.libelle || lib.get(k)?.libelle_court || ''))) : h('p', { class: 'gris' }, '—');

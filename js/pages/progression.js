@@ -29,6 +29,11 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
 
   // ------------------------------------------------------------------------------------- données
   let semaines, jours, cases, seances, sequences, commentaires, faites = null;
+  // jusqu'à 4 séances la même semaine (script 53 ; avant : 2)
+  const COLS = ['seance_id', 'seance2_id', 'seance3_id', 'seance4_id'];
+  let maxSeances = 4;
+  const idsCase = (c) => (c ? COLS.map((k) => c[k]).filter(Boolean) : []);
+  const versCols = (ids) => Object.fromEntries(COLS.slice(0, maxSeances).map((k, i) => [k, ids[i] ?? null]));
   async function charger() {
     if (eleve) {
       const d = eleve.donnees;
@@ -36,6 +41,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       semaines = new Map((d.semaines || []).map((x) => [x.semaine, x]));
       jours = new Map((d.jours || []).map((x) => [x.jour, x.evenement]));
       cases = new Map((d.cases || []).map((x) => [`${x.matiere_id}:${x.semaine}`, x]));
+      maxSeances = (d.cases || []).some((x) => 'seance3_id' in x) ? 4 : 2;
       sequences = new Map((d.sequences || []).map((x) => [x.id, x]));
       seances = new Map((d.seances || []).filter((x) => sequences.has(x.sequence_id)).map((x) => [x.id, { ...x, seq: sequences.get(x.sequence_id) }]));
       return;
@@ -52,6 +58,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     semaines = new Map(s.map((x) => [x.semaine, x]));
     jours = new Map(j.map((x) => [x.jour, x.evenement]));
     cases = new Map(c.map((x) => [`${x.matiere_id}:${x.semaine}`, x]));
+    maxSeances = c.length ? ('seance3_id' in c[0] ? 4 : 2) : await db.lire('progression_cases', 'select=seance3_id&limit=1').then(() => 4).catch(() => 2);
     sequences = new Map(sq.map((x) => [x.id, x]));
     seances = new Map(se.map((x) => [x.id, { ...x, seq: sequences.get(x.sequence_id) }]));
   }
@@ -59,10 +66,11 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     .sort((a, b) => a.seq.numero - b.seq.numero || a.numero - b.numero);
   const num = (x) => `${x.seq.numero}.${x.numero}`;
   // prérequis (antériorités) : chaque séance prérequise doit commencer une semaine AVANT la séance
-  const debutDe = (id) => { let d = null; for (const c of cases.values()) if ((c.seance_id === id || c.seance2_id === id) && (d === null || c.semaine < d)) d = c.semaine; return d; };
+  const debutDe = (id) => { let d = null; for (const c of cases.values()) if (idsCase(c).includes(id) && (d === null || c.semaine < d)) d = c.semaine; return d; };
   // séances placées d'une matière (1re et 2e séance des cases)
-  const placeesDe = (m) => new Set([...cases.values()].filter((c) => c.matiere_id === m.id).flatMap((c) => [c.seance_id, c.seance2_id]).filter(Boolean));
-  const seance2De = (m, w) => { const c = caseDe(m, w); return c?.seance_id && c?.seance2_id ? seances.get(c.seance2_id) || null : null; };
+  const placeesDe = (m) => new Set([...cases.values()].filter((c) => c.matiere_id === m.id).flatMap(idsCase));
+  // 2e, 3e et 4e séances de la semaine (la 1re : seanceDe)
+  const autresDe = (m, w) => { const c = caseDe(m, w); return c?.seance_id ? idsCase(c).slice(1).map((id) => seances.get(id)).filter(Boolean) : []; };
   const etiq = (y) => `${ctx.codeMat(ctx.matieres.find((z) => z.id === y.seq.matiere_id))} ${num(y)}`;
   function etatPrerequis(x) {
     const d = debutDe(x.id);
@@ -75,7 +83,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
   const enCours = (w) => !(semaines.get(w)?.vacances);
   const caseDe = (m, w) => cases.get(`${m.id}:${w}`);
   const seanceDe = (m, w) => { const c = caseDe(m, w); return c?.seance_id ? seances.get(c.seance_id) : null; };
-  const cleDe = (m, w) => { const c = caseDe(m, w); if (!c) return ''; if (c.seance_id && seances.has(c.seance_id)) return 's' + c.seance_id + (c.seance2_id && seances.has(c.seance2_id) ? '+' + c.seance2_id : ''); return c.texte ? 't' + c.texte : ''; };
+  const cleDe = (m, w) => { const c = caseDe(m, w); if (!c) return ''; if (c.seance_id && seances.has(c.seance_id)) return 's' + idsCase(c).filter((id) => seances.has(id)).join('+'); return c.texte ? 't' + c.texte : ''; };
 
   // ------------------------------------------------------------------------------------- dates
   function lundi(w) {
@@ -109,8 +117,8 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
 
   // valeurs des semaines de cours d'une matière, puis réécriture des seules semaines qui changent
   function semainesCours() { const t = []; for (let w = 0; w < 2 * SEM_AN; w++) if (enCours(w)) t.push(w); return t; }
-  const contenu = (cle) => { if (cle.startsWith('s')) { const [a, b] = cle.slice(1).split('+'); return { seance_id: Number(a), seance2_id: b ? Number(b) : null, texte: '' }; }
-    return { seance_id: null, seance2_id: null, texte: cle ? cle.slice(1) : '' }; };
+  const contenu = (cle) => { if (cle.startsWith('s')) return { ...versCols(cle.slice(1).split('+').map(Number)), texte: '' };
+    return { ...versCols([]), texte: cle ? cle.slice(1) : '' }; };
   async function appliquer(m, T, avant, apres, message) {
     try {
       const final = respecterVerrous(m, T, avant, apres);
@@ -380,7 +388,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         vacances: (w) => semaines.get(w)?.vacances || '', apprentis: (w) => semaines.get(w)?.apprentis || '',
         evenements: (w) => JOURS.map((_, k) => ({ k, ev: jours.get(w * 7 + k) || '' })).filter((x) => x.ev),
         cle: (m, w) => cleDe(m, w), suite: (m, w) => estSuite(m, w), texte: (m, w) => caseDe(m, w)?.texte || '',
-        seance: (m, w) => { const x = seanceDe(m, w), y = seance2De(m, w); return x ? { num: num(x) + (y ? ' + ' + num(y) : ''), titre: x.titre + (y ? ' · ' + (y.titre || '') : ''), seq: x.seq } : null; },
+        seance: (m, w) => { const x = seanceDe(m, w), ys = autresDe(m, w); return x ? { num: [x, ...ys].map(num).join(' + '), titre: [x, ...ys].map((y) => y.titre || '').join(' · '), seq: x.seq } : null; },
         compte: (m) => { const t = seancesDe(m), pl = placeesDe(m); return [t.filter((x) => pl.has(x.id)).length, t.length]; },
       }, logo);
       telecharger(nomFichier(`Progression_${P.libelle}.pdf`), new Blob([octets], { type: 'application/pdf' }));
@@ -516,7 +524,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
               + (x.objectif_inter ? `\nObjectif : ${x.objectif_inter}` : '') + (c?.note ? `\nNote : ${c.note}` : '')
               + (pb.length ? '\n⚠ Prérequis pas encore faits : ' + pb.map((q) => etiq(q.y)).join(', ') : '')
               : `${c?.texte || ''}${c?.note ? '\nNote : ' + c.note : ''}` },
-            h('b', {}, verrou ? '🔒 ' : '', x ? num(x) + (seance2De(m, p.debut) ? ' + ' + num(seance2De(m, p.debut)) : '') : '✎'), h('span', {}, x ? (suite ? '(suite)' : seance2De(m, p.debut) ? `${x.titre || ''} · ${seance2De(m, p.debut).titre || ''}` : x.titre || '') : c?.texte || ''),
+            h('b', {}, verrou ? '🔒 ' : '', x ? [x, ...autresDe(m, p.debut)].map(num).join(' + ') : '✎'), h('span', {}, x ? (suite ? '(suite)' : [x, ...autresDe(m, p.debut)].map((y) => y.titre || '').join(' · ')) : c?.texte || ''),
             pb.length ? h('i', { class: 'frise-alerte', title: 'Antériorité non respectée' }, '⚠') : null,
             nbc ? h('i', { class: 'frise-com' }, '💬' + nbc) : null,
             c?.note ? h('i', { class: 'frise-note', title: c.note }, '✎') : null);
@@ -601,16 +609,19 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       if (nbc && !suite) puce.append(h('span', { class: 'bulle-com', title: `${nbc} commentaire(s) : cliquer pour les lire` }, '💬 ' + nbc));
       if (bouge) puce.append(boutonRetrait(m, w, suite));
       td.append(puce);
-      const se2 = seance2De(m, w);
-      if (se2) {
-        const p2 = h('div', { class: 'puce deuxieme' + (suite ? ' suite' : ''), title: (se2.objectif_inter || '') + '\n(2e séance de la semaine : elle suit la 1re si on la déplace)' },
-          h('b', {}, num(se2)), ' ', suite ? h('span', { class: 'gris' }, '(suite)') : h('span', {}, se2.titre || 'Séance sans titre'));
-        if (detail && !suite && se2.objectif_inter) p2.append(h('div', { class: 'obj' }, se2.objectif_inter));
+      // 2e à 4e séances : « (suite) » si la séance était déjà placée la semaine de cours précédente
+      const T0 = semainesCours(), wPrec = T0[T0.indexOf(w) - 1];
+      const avant = wPrec === undefined ? [] : idsCase(caseDe(m, wPrec));
+      autresDe(m, w).forEach((se2, k) => {
+        const s2 = avant.includes(se2.id);
+        const p2 = h('div', { class: 'puce deuxieme' + (s2 ? ' suite' : ''), title: (se2.objectif_inter || '') + `\n(${k + 2}e séance de la semaine : elle suit la 1re si on déplace la case)` },
+          h('b', {}, num(se2)), ' ', s2 ? h('span', { class: 'gris' }, '(suite)') : h('span', {}, se2.titre || 'Séance sans titre'));
+        if (detail && !s2 && se2.objectif_inter) p2.append(h('div', { class: 'obj' }, se2.objectif_inter));
         if (eleve) p2.addEventListener('click', (e) => { e.stopPropagation(); eleve.ouvrir(se2.id); });
-        if (bouge) p2.append(h('button', { class: 'retirer-puce', type: 'button', title: 'Retirer cette 2e séance de la semaine',
-          onclick: async (e) => { e.stopPropagation(); try { await enregistrerCases(m, [{ semaine: w, seance2_id: null }]); toast('2e séance retirée'); dessiner(); } catch (er) { erreur(er); } } }, '✖'));
+        if (bouge) p2.append(h('button', { class: 'retirer-puce', type: 'button', title: 'Retirer cette séance de la semaine',
+          onclick: async (e) => { e.stopPropagation(); try { await enregistrerCases(m, [{ semaine: w, ...versCols(idsCase(caseDe(m, w)).filter((id) => id !== se2.id)) }]); toast('Séance retirée de la semaine'); dessiner(); } catch (er) { erreur(er); } } }, '✖'));
         td.append(p2);
-      }
+      });
     } else if (c?.texte) {
       const puce = h('div', { class: 'puce libre' + (verrou ? ' bloquee' : ''), draggable: bouge ? 'true' : null }, verrou ? h('span', { class: 'cadenas', title: 'Bloqué à cette date' }, '🔒') : null, c.texte);
       if (bouge) { glisserDepuis(puce, m, w); puce.append(boutonRetrait(m, w, estSuite(m, w))); }
@@ -668,19 +679,27 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     const vac = semaines.get(w)?.vacances;
     const liste = seancesDe(m);
     const ou = new Map();
-    for (const x of cases.values()) if (x.matiere_id === m.id) [x.seance_id, x.seance2_id].filter(Boolean).forEach((id) => ou.set(id, (ou.get(id) || []).concat('S' + semaineIso(lundi(x.semaine)))));
+    for (const x of cases.values()) if (x.matiere_id === m.id) idsCase(x).forEach((id) => ou.set(id, (ou.get(id) || []).concat('S' + semaineIso(lundi(x.semaine)))));
     const choix = h('select', { class: 'champ', disabled: !modif },
       h('option', { value: '' }, '— aucune séance —'),
       [...new Map(liste.map((x) => [x.seq.id, x.seq])).values()].map((sq) => h('optgroup', { label: `Séquence ${sq.numero}${sq.intitule ? ' · ' + sq.intitule : ''}` },
         liste.filter((x) => x.seq.id === sq.id).map((x) => h('option', { value: x.id, selected: x.id === c.seance_id },
           `${num(x)} – ${x.titre || 'sans titre'}${ou.has(x.id) ? '   (placée : ' + ou.get(x.id).join(', ') + ')' : ''}`)))));
-    const choix2 = h('select', { class: 'champ', disabled: !modif },
-      h('option', { value: '' }, '— pas de deuxième séance —'),
+    // 2e, 3e, 4e séances de la même semaine (une séance déjà placée la semaine d'avant s'y prolonge)
+    const ORD = ['', 'Deuxième', 'Troisième', 'Quatrième'];
+    const autres = [1, 2, 3].slice(0, maxSeances - 1).map((k) => h('select', { class: 'champ', disabled: !modif },
+      h('option', { value: '' }, '— aucune —'),
       [...new Map(liste.map((x) => [x.seq.id, x.seq])).values()].map((sq) => h('optgroup', { label: `Séquence ${sq.numero}${sq.intitule ? ' · ' + sq.intitule : ''}` },
-        liste.filter((x) => x.seq.id === sq.id).map((x) => h('option', { value: x.id, selected: x.id === c.seance2_id },
-          `${num(x)} – ${x.titre || 'sans titre'}${ou.has(x.id) ? '   (placée : ' + ou.get(x.id).join(', ') + ')' : ''}`)))));
-    const zone2 = h('label', { class: 'deuxieme-seance' }, 'Deuxième séance la même semaine (facultatif)', choix2);
-    const majZone2 = () => { zone2.style.display = choix.value ? '' : 'none'; };
+        liste.filter((x) => x.seq.id === sq.id).map((x) => h('option', { value: x.id, selected: x.id === c[COLS[k]] },
+          `${num(x)} – ${x.titre || 'sans titre'}${ou.has(x.id) ? '   (placée : ' + ou.get(x.id).join(', ') + ')' : ''}`))))));
+    const zonesAutres = autres.map((sel, i) => h('label', { class: 'deuxieme-seance' }, `${ORD[i + 1]} séance la même semaine (facultatif)`, sel));
+    const zone2 = h('div', {}, zonesAutres, maxSeances > 2 ? h('p', { class: 'aide' }, 'Jusqu’à 4 séances la même semaine. Pour qu’une séance s’étende sur plusieurs semaines, choisissez-la aussi dans les semaines suivantes (ou « Prolonger d’une semaine »).') : null);
+    const majZone2 = () => {
+      zone2.style.display = choix.value ? '' : 'none';
+      // une liste n'apparaît que si la précédente est remplie
+      zonesAutres.forEach((z, i) => { z.style.display = i === 0 || autres[i - 1].value ? '' : 'none'; });
+    };
+    autres.forEach((sel) => sel.addEventListener('change', majZone2));
     const libre = h('input', { class: 'champ', value: c.seance_id ? '' : (c.texte || ''), placeholder: 'ex. révisions, évaluation, intervenant…', readonly: !modif });
     const note = h('textarea', { class: 'champ', rows: 3, placeholder: 'Note de la semaine (visible par tous)', readonly: !modif });
     note.value = c.note || '';
@@ -698,9 +717,9 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         x.prerequis_texte ? h('p', {}, h('b', {}, 'Autres prérequis : '), x.prerequis_texte) : null,
       ] : []);
     };
-    choix.addEventListener('change', () => { if (choix.value) libre.value = ''; if (choix2.value === choix.value) choix2.value = ''; majZone2(); montrer(); });
+    choix.addEventListener('change', () => { if (choix.value) libre.value = ''; autres.forEach((sel) => { if (sel.value === choix.value) sel.value = ''; }); majZone2(); montrer(); });
     majZone2();
-    libre.addEventListener('input', () => { if (libre.value) { choix.value = ''; choix2.value = ''; majZone2(); montrer(); } });
+    libre.addEventListener('input', () => { if (libre.value) { choix.value = ''; autres.forEach((sel) => { sel.value = ''; }); majZone2(); montrer(); } });
     montrer();
     const boutons = [];
     const verrou = !!c.bloquee;
@@ -709,7 +728,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       h('label', { class: 'interrupteur' }, cbVerrou, '🔒 Bloquer cette séance à cette date'),
       h('p', { class: 'aide' }, verrou ? 'Elle ne bouge plus : quand vous déplacez, insérez ou décalez d’autres séances, elles passent avant ou après elle. Décochez pour pouvoir la modifier ou la déplacer.'
         : 'Une séance bloquée garde sa ou ses semaines quoi qu’on fasse : les autres séances se décalent autour d’elle.')) : null;
-    if (verrou) { choix.disabled = true; choix2.disabled = true; libre.readOnly = true; }
+    if (verrou) { choix.disabled = true; autres.forEach((sel) => { sel.disabled = true; }); libre.readOnly = true; }
     if (modif && !vac && verrou) {
       boutons.push({ texte: 'Annuler', valeur: false });
       boutons.push({ texte: 'Enregistrer', classe: 'principal', action: async () => {
@@ -725,7 +744,22 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         boutons.push({ texte: '⇣  Décaler d’une semaine (et la suite)', classe: 'gauche', action: async () => { await decaler(m, w, +1); return true; } });
         if (i0 > 0 && !v[i0 - 1]) boutons.push({ texte: '⇡  Avancer d’une semaine (et la suite)', classe: 'gauche', action: async () => { await decaler(m, w, -1); return true; } });
       }
-      if (c.seance_id || c.texte) boutons.push({ texte: 'Prolonger d’une semaine', classe: 'gauche', action: async () => {
+      // une seule des séances de la semaine se prolonge sur la semaine de cours suivante (ajoutée à cette semaine-là)
+      if (idsCase(c).length > 1) boutons.push({ texte: '↦  Prolonger une seule séance', classe: 'gauche', action: async () => {
+        const T = semainesCours(), wS = T[T.indexOf(w) + 1];
+        if (wS === undefined) throw new Error('Pas de semaine de cours après celle-ci.');
+        const cS = caseDe(m, wS), idsS = idsCase(cS);
+        if (cS?.texte && !idsS.length) throw new Error(`La semaine suivante contient « ${cS.texte} » : retirez-le d’abord.`);
+        const sel = h('select', { class: 'champ' }, idsCase(c).filter((id) => seances.has(id) && !idsS.includes(id)).map((id) => h('option', { value: id }, `${num(seances.get(id))} – ${seances.get(id).titre || ''}`)));
+        if (!sel.options.length) throw new Error('Ces séances sont déjà toutes placées la semaine suivante.');
+        if (idsS.length >= maxSeances) throw new Error(`La semaine suivante a déjà ${maxSeances} séances.`);
+        const ok = await fenetre('Prolonger une séance', h('div', { class: 'formulaire' }, h('p', { class: 'aide large' }, `Elle sera aussi placée la semaine suivante (${libSemaine(wS)}), à côté de ce qui s’y trouve déjà.`), h('label', { class: 'large' }, 'Séance', sel)),
+          [{ texte: 'Annuler', valeur: false }, { texte: 'Prolonger', classe: 'principal', valeur: true }]);
+        if (!ok) return false;
+        await enregistrerCases(m, [{ semaine: wS, ...versCols([...idsS, Number(sel.value)]), texte: '' }]);
+        toast('Séance prolongée sur la semaine suivante'); dessiner(); return true;
+      } });
+      if (c.seance_id || c.texte) boutons.push({ texte: idsCase(c).length > 1 ? 'Prolonger toute la semaine' : 'Prolonger d’une semaine', classe: 'gauche', action: async () => {
         const T = semainesCours(); let i = T.indexOf(w);
         while (i < T.length - 1 && cleDe(m, T[i + 1]) === cleDe(m, w)) i++;
         if (i >= T.length - 1) throw new Error('Pas de semaine de cours après celle-ci.');
@@ -734,8 +768,9 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       } });
       boutons.push({ texte: 'Annuler', valeur: false });
       boutons.push({ texte: 'Enregistrer', classe: 'principal', action: async () => {
-        if (choix2.value && choix2.value === choix.value) throw new Error('Choisissez deux séances différentes.');
-        const nv = choix.value ? { seance_id: Number(choix.value), seance2_id: choix2.value ? Number(choix2.value) : null, texte: '' } : { seance_id: null, seance2_id: null, texte: libre.value.trim() };
+        const ids = choix.value ? [choix.value, ...autres.map((sel) => sel.value)].filter(Boolean).map(Number) : [];
+        if (new Set(ids).size < ids.length) throw new Error('Choisissez des séances différentes.');
+        const nv = ids.length ? { ...versCols(ids), texte: '' } : { ...versCols([]), texte: libre.value.trim() };
         await enregistrerCases(m, [{ semaine: w, ...nv, note: note.value.trim() }]);
         if (cbVerrou.checked && (nv.seance_id || nv.texte)) await basculerBlocage(m, w, true); else toast('Enregistré');
         dessiner(); return true;
