@@ -502,7 +502,8 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
               e.preventDefault(); c.classList.remove('cible');
               const g = glisse; glisse = null;
               if (!g || g.m.id !== m.id) return;
-              if (g.nouvelle) await inserer(m, w, 's' + g.nouvelle);
+              if (g.seule) await ajouterA(m, w, g);
+              else if (g.nouvelle) await inserer(m, w, 's' + g.nouvelle);
               else if (g.w !== w) await deplacer(m, g.w, w);
             });
           }
@@ -614,10 +615,11 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       const avant = wPrec === undefined ? [] : idsCase(caseDe(m, wPrec));
       autresDe(m, w).forEach((se2, k) => {
         const s2 = avant.includes(se2.id);
-        const p2 = h('div', { class: 'puce deuxieme' + (s2 ? ' suite' : ''), title: (se2.objectif_inter || '') + `\n(${k + 2}e séance de la semaine : elle suit la 1re si on déplace la case)` },
+        const p2 = h('div', { class: 'puce deuxieme' + (s2 ? ' suite' : ''), draggable: bouge ? 'true' : null, title: (se2.objectif_inter || '') + `\n(${k + 2}e séance de la semaine : elle suit la 1re si on déplace la case ; glissez-la seule vers une autre semaine pour l’y ajouter)` },
           h('b', {}, num(se2)), ' ', s2 ? h('span', { class: 'gris' }, '(suite)') : h('span', {}, se2.titre || 'Séance sans titre'));
         if (detail && !s2 && se2.objectif_inter) p2.append(h('div', { class: 'obj' }, se2.objectif_inter));
         if (eleve) p2.addEventListener('click', (e) => { e.stopPropagation(); eleve.ouvrir(se2.id); });
+        if (bouge) glisserDepuis(p2, m, w, null, se2.id);
         if (bouge) p2.append(h('button', { class: 'retirer-puce', type: 'button', title: 'Retirer cette séance de la semaine',
           onclick: async (e) => { e.stopPropagation(); try { await enregistrerCases(m, [{ semaine: w, ...versCols(idsCase(caseDe(m, w)).filter((id) => id !== se2.id)) }]); toast('Séance retirée de la semaine'); dessiner(); } catch (er) { erreur(er); } } }, '✖'));
         td.append(p2);
@@ -629,6 +631,15 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     } else if (c?.seance_id) {
       td.append(h('div', { class: 'puce libre' }, 'Séance supprimée du séquençage'));
     }
+    // pendant un glisser : zone « ＋ Ajouter à cette semaine » sur une case qui a déjà des séances (sans rien décaler)
+    if (se && modif && !vac && idsCase(c).length < maxSeances) {
+      const z = h('div', { class: 'depot-ajout', title: 'Déposez ici pour ajouter la séance à cette semaine, à côté de celles qui y sont déjà' }, '＋ Ajouter à cette semaine');
+      z.addEventListener('dragover', (e) => { if (glisse && glisse.m.id === m.id) { e.preventDefault(); e.stopPropagation(); z.classList.add('cible'); td.classList.remove('cible'); } });
+      z.addEventListener('dragleave', () => z.classList.remove('cible'));
+      z.addEventListener('drop', async (e) => { e.preventDefault(); e.stopPropagation(); z.classList.remove('cible'); const g = glisse; glisse = null; if (g && g.m.id === m.id) await ajouterA(m, w, g); });
+      z.addEventListener('click', (e) => e.stopPropagation());
+      td.append(z);
+    }
     if (c?.note) td.append(h('div', { class: 'note-sem' }, c.note));
     if (modif && !vac && !cle && !c?.note) td.append(h('span', { class: 'ajout' }, '＋'));
     td.addEventListener('click', () => ouvrirCase(m, w));
@@ -639,7 +650,8 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
         e.preventDefault(); td.classList.remove('cible');
         const g = glisse; glisse = null;
         if (!g || g.m.id !== m.id) return;
-        if (g.nouvelle) await inserer(m, w, 's' + g.nouvelle);
+        if (g.seule) await ajouterA(m, w, g);
+        else if (g.nouvelle) await inserer(m, w, 's' + g.nouvelle);
         else if (g.w !== w) await deplacer(m, g.w, w);
       });
     }
@@ -651,9 +663,46 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       onclick: (e) => { e.stopPropagation(); demanderRetrait(m, w); } }, '✖');
   }
 
-  function glisserDepuis(el, m, w, nouvelle = null) {
-    el.addEventListener('dragstart', (e) => { glisse = { m, w: typeof w === 'function' ? w() : w, nouvelle }; el.classList.add('glisse'); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'seance'); e.stopPropagation(); });
-    el.addEventListener('dragend', () => { el.classList.remove('glisse'); zone.querySelectorAll('.cible').forEach((x) => x.classList.remove('cible')); });
+  // ajoute la séance glissée (ou les séances de la case glissée) aux séances de la semaine w, sans rien décaler
+  async function ajouterA(m, w, g) {
+    const depuis = g.w !== null && g.w !== undefined && g.w !== w ? caseDe(m, g.w) : null;
+    const ids = g.nouvelle ? [g.nouvelle] : g.seule ? [g.seule] : idsCase(depuis);
+    const ici = idsCase(caseDe(m, w)), tout = [...new Set([...ici, ...ids])];
+    if (!ids.length || tout.length === ici.length) return;
+    if (tout.length > maxSeances) { toast(`${maxSeances} séances au plus la même semaine${maxSeances < 4 ? ' (exécutez le script 53 pour aller jusqu’à 4)' : ''}`, 'erreur'); return; }
+    try {
+      const lignes = [{ semaine: w, ...versCols(tout), texte: '' }];
+      if (depuis) { const reste = idsCase(depuis).filter((id) => !ids.includes(id)); lignes.push({ semaine: g.w, ...versCols(reste), texte: reste.length ? depuis.texte || '' : '' }); }   // mêmes colonnes sur chaque ligne (envoi groupé)
+      await enregistrerCases(m, lignes);
+      toast(ids.length > 1 ? 'Séances ajoutées à cette semaine' : 'Séance ajoutée à cette semaine'); dessiner();
+    } catch (e) { erreur(e); }
+  }
+  // pendant un glisser depuis la progression : barre « retirer » en bas de l'écran ; la séance glissée (ou toutes celles de la
+  // case si on glisse la 1re) quitte cette semaine et, si elle n'est placée nulle part ailleurs, retourne dans « Séances à placer »
+  function barreRetrait() {
+    document.querySelector('.depot-retrait')?.remove();
+    const b = h('div', { class: 'depot-retrait' }, '🗑  Déposer ici pour retirer de cette semaine');
+    b.addEventListener('dragover', (e) => { if (glisse && !glisse.nouvelle) { e.preventDefault(); b.classList.add('cible'); } });
+    b.addEventListener('dragleave', () => b.classList.remove('cible'));
+    b.addEventListener('drop', async (e) => {
+      e.preventDefault(); const g = glisse; glisse = null; b.remove(); zone.classList.remove('en-glisse');
+      if (!g || g.nouvelle || g.w === null || g.w === undefined) return;
+      const c = caseDe(g.m, g.w); if (!c) return;
+      const n = idsCase(c).length, reste = g.seule ? idsCase(c).filter((id) => id !== g.seule) : [];
+      try {
+        await enregistrerCases(g.m, [{ semaine: g.w, ...versCols(reste), texte: reste.length ? c.texte || '' : '', ...('bloquee' in c ? { bloquee: reste.length ? !!c.bloquee : false } : {}) }]);
+        toast(g.seule || n === 1 ? 'Séance retirée de cette semaine' : n ? 'Séances retirées de cette semaine' : 'Retiré de cette semaine'); dessiner();
+      } catch (x) { erreur(x); }
+    });
+    return b;
+  }
+  // seule : une séance seule (2e à 4e séance d'une case) qui rejoint une autre semaine sans emporter les autres
+  function glisserDepuis(el, m, w, nouvelle = null, seule = null) {
+    el.addEventListener('dragstart', (e) => {
+      glisse = { m, w: typeof w === 'function' ? w() : w, nouvelle, seule }; el.classList.add('glisse');
+      setTimeout(() => { zone.classList.add('en-glisse'); if (!nouvelle) document.body.append(barreRetrait()); }, 0);   // après le début du glisser (sinon Chrome l'annule)
+      e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', 'seance'); e.stopPropagation(); });
+    el.addEventListener('dragend', () => { el.classList.remove('glisse'); zone.classList.remove('en-glisse'); document.querySelector('.depot-retrait')?.remove(); zone.querySelectorAll('.cible').forEach((x) => x.classList.remove('cible')); });
     el.addEventListener('click', (e) => { if (el.classList.contains('glisse')) e.stopPropagation(); });
   }
 

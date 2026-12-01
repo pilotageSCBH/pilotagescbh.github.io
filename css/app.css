@@ -2603,3 +2603,10 @@ td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .repli-dossier { border: 0; background: none; cursor: pointer; font-size: 15px; color: var(--teal); padding: 0 6px 0 0; }
 .tete-dossier-qcm h2[draggable="true"] { cursor: grab; }
 .carte-qcm.depot-avant { box-shadow: -5px 0 0 var(--teal), 0 2px 8px rgba(0,0,0,.08); }
+
+/* progression : ajouter une séance à une semaine déjà occupée, par glisser-déposer */
+.depot-ajout { display: none; margin-top: 4px; padding: 6px 4px; border: 1.5px dashed var(--teal); border-radius: 8px; text-align: center; font-size: 11.5px; font-weight: 600; color: var(--teal); background: #F1F8F7; }
+.en-glisse .depot-ajout { display: block; }
+.depot-ajout.cible { background: var(--teal); color: #fff; }
+.depot-retrait { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; padding: 14px 28px; border: 2px dashed #C0392B; border-radius: 14px; background: #FBEDEA; color: #A43327; font-weight: 700; box-shadow: 0 6px 20px rgba(0,0,0,.15); }
+.depot-retrait.cible { background: #C0392B; color: #fff; }
