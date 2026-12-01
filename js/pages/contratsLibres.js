@@ -4,6 +4,7 @@
 import { db } from '../api.js';
 import { h, vider, champ, toast, erreur, confirmer, fenetre, imprimer, dateFr } from '../ui.js';
 import { dessinerContrat, choixCompetences } from './contrat.js';
+import { voitDoc, nonPartage, boutonPartageDoc } from '../partageDocs.js';
 
 const TYPES = { formatif: ['Fiche contrat formatif', '✅'], sommatif: ['Fiche contrat sommatif', '🏁'] };
 
@@ -79,12 +80,18 @@ async function fiche(zone, id, ctx) {
   if (promo && promo.id !== ctx.promo.id) { ctx.choisirPromo(promo.annee_debut); return; }   // la grille de notes est celle de la promotion du contrat
   const profs = ctx.enseignantsDe(m.id).join(', ') || '—';
   const corps = h('div', {});
+  // partage (script 57) : contrat privé par défaut
+  const doc = { m: m.id, promo: c.promotion_id, sequence_id: null, type: 'contrat', cle: 'contrat:C' + c.id, libelle: `contrat hors séquence « ${c.titre || 'sans titre'} »` };
+  if (!(await voitDoc(ctx, doc))) { vider(zone, h('a', { class: 'btn', href: '#/contrats' }, '☰  Tous les contrats hors séquence'), nonPartage(ctx, m)); return; }
+  const placePartage = h('span', {});
+  boutonPartageDoc(ctx, m, doc, (ok) => ok && fiche(zone, id, ctx)).then((b) => b && placePartage.replaceWith(b)).catch(() => {});
   vider(zone,
     h('header', { class: 'entete-page ecran' },
       h('div', {}, h('h1', {}, h('span', { class: 'pastille', style: { background: m.couleur } }), c.titre || 'Contrat hors séquence'),
         h('p', { class: 'sous-titre' }, `${m.nom}  ·  ${TYPES[c.type][0]} hors séquence  ·  Promotion ${promo?.libelle || ''}`)),
       h('div', { class: 'actions-page' },
         h('a', { class: 'btn', href: '#/contrats' }, '☰  Tous les contrats hors séquence'),
+        placePartage,
         h('button', { class: 'btn', onclick: () => imprimer('A4 landscape') }, '🖶  Imprimer'),
         modif ? h('button', { class: 'btn danger', onclick: async () => {
           if (!(await confirmer('Supprimer le contrat', `Supprimer « ${c.titre || 'ce contrat'} », ses critères et toutes les notes saisies ?`, 'Supprimer'))) return;

@@ -8,6 +8,7 @@ import { telecharger, nomFichier, exportSequence } from '../echange.js';
 import { qrSVG, liensLibelles } from '../qr.js';
 import { bandeauCreation } from './contratsLibres.js';
 import { boutonIA, champs, aEcrire, resume } from '../ia.js';
+import { voitDoc, nonPartage, boutonPartageDoc } from '../partageDocs.js';
 
 // anciens intitulés proposés par défaut : retirés (les phases se rédigent entièrement)
 const PHASES_ANCIENNES = ['Lancement (contexte, objectifs)', 'Découverte / recherche', 'Structuration (synthèse)', 'Application / entraînement', 'Évaluation et bilan'];
@@ -110,6 +111,18 @@ export async function pageFiches(zone, arg, ctx) {
   }
   const ongletLib = groupe === 'preparation' ? 'Fiche de préparation' : groupe === 'deroulement' ? 'Fiche de déroulement' : 'Fiches contrats';
   const seanceCourante = idSeance ? seances.find((x) => String(x.id) === idSeance) : null;
+  // document affiché (partage, script 57)
+  const docCourant = (() => {
+    const base = { m: m.id, promo: sq.promotion_id, sequence_id: libre ? null : sq.id };
+    if (groupe === 'preparation') return { ...base, type: 'preparation', cle: 'preparation:S' + sq.id, libelle: `fiche de préparation · séquence ${sq.numero}` };
+    if (onglet === 'sommatif') return { ...base, type: 'contrat', cle: 'contrat:S' + sq.id, libelle: `fiche contrat sommatif · séquence ${sq.numero}` };
+    const x = seanceCourante || seances[0];
+    if (!x) return { ...base, type: 'preparation', cle: 'preparation:S' + sq.id, libelle: `fiche de préparation · séquence ${sq.numero}` };
+    return groupe === 'deroulement' ? { ...base, type: 'deroulement', cle: 'deroulement:X' + x.id, libelle: `fiche de déroulement · séance ${numSeance(sq, x)}` }
+      : { ...base, type: 'contrat', cle: 'contrat:X' + x.id, libelle: `fiche contrat formatif · séance ${numSeance(sq, x)}` };
+  })();
+  const placePartage = h('span', {});
+  boutonPartageDoc(ctx, m, docCourant, (ok) => ok && pageFiches(zone, arg, ctx)).then((b) => b && placePartage.replaceWith(b)).catch(() => {});
   vider(zone,
     h('nav', { class: 'ariane-fiches ecran', 'aria-label': 'Fil d’Ariane' },
       h('a', { href: '#/fiches/' + (groupe === 'contrats' ? 'formatifs' : groupe) }, 'Documents pédagogiques'), ' › ',
@@ -124,8 +137,9 @@ export async function pageFiches(zone, arg, ctx) {
         libre ? null : h('select', { class: 'champ choix-mat', onchange: (e) => { location.hash = `#/fiches/${e.target.value}:${groupe === 'deroulement' ? 'deroulement' : onglet === 'sommatif' ? 'sommatif' : onglet.startsWith('formatif') ? 'formatifs' : 'preparation'}`; } },
           toutes.map((s) => h('option', { value: s.id, selected: s.id === sq.id }, `Séquence ${s.numero} · ${s.intitule || 'sans intitulé'}`))),
         modif ? boutonAnnuler(ctx, 'fiches') : null,
+        placePartage,
         h('button', { class: 'btn', onclick: () => imprimer('A4 portrait') }, '🖶  Imprimer'),
-        h('button', { class: 'btn', onclick: () => menuTelecharger() }, '⬇  Télécharger'),
+        ctx.estAdmin() || ctx.enseigne(m.id) || ctx.profil?.role === 'lecture' ? h('button', { class: 'btn', onclick: () => menuTelecharger() }, '⬇  Télécharger') : null,
         libre && modif ? h('button', { class: 'btn', onclick: async () => { const { modifierSeanceLibre } = await import('./seancesLibres.js'); if (await modifierSeanceLibre(ctx, libre)) pageFiches(zone, arg, ctx); } }, '✎  Modifier la séance') : null,
         libre ? h('a', { class: 'btn', href: '#/seances-hors' }, '☰  Séances hors séquence') : h('a', { class: 'btn', href: '#/sequencage/' + m.id }, 'Séquençage'))),
     h('nav', { class: 'onglets ecran' }, onglets.map(([k, t, g]) => h('a', { href: lien(k), class: g === groupe ? 'actif' : '' }, t))),
@@ -629,6 +643,7 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
     } catch (x) { erreur(x); }
   }
 
+  if (!(await voitDoc(ctx, docCourant))) { vider(fiche, nonPartage(ctx, m)); return; }
   try {
     if (onglet === 'sommatif') await sommatif();
     else if (RE_SEANCE.test(onglet)) {

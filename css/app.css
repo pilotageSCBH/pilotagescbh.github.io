@@ -2644,3 +2644,16 @@ td .btn.petit + .btn.petit, td .btn.petit { margin-left: 6px; }
 .elements-semaine { list-style: none; margin: 6px 0; padding: 0; }
 .elements-semaine li { padding: 3px 0; }
 .element-eleve .tete { font-weight: 600; }
+
+/* partage des documents pédagogiques (script 57) */
+.non-partage { margin: 24px auto; max-width: 620px; padding: 22px 26px; border: 1.5px dashed #C9D6D4; border-radius: 14px; background: #fff; text-align: center; }
+.non-partage .fort { font-size: 17px; font-weight: 700; color: var(--teal); }
+.choix-partage { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
+.case-partage { display: flex; gap: 8px; align-items: center; margin: 3px 0; }
+.liste-partage { max-height: 220px; overflow: auto; padding: 6px 10px; border: 1px solid #E1E8E6; border-radius: 10px; }
+.types-partage { margin: 4px 0 10px 24px; }
+.titre-partage { font-size: 14px; margin: 14px 0 4px; }
+.btn.partage-actif { border-color: var(--teal); color: var(--teal); font-weight: 700; }
+.formulaire label.choix-partage, .formulaire label.case-partage { display: flex; flex-direction: row; align-items: center; justify-content: flex-start; gap: 8px; text-align: left; grid-column: 1 / -1; font-weight: 500; }
+.formulaire label.choix-partage input, .formulaire label.case-partage input { width: auto; margin: 0; flex: none; }
+.formulaire .liste-partage, .formulaire .types-partage { grid-column: 1 / -1; }
