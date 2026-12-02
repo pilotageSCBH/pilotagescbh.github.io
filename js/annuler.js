@@ -7,11 +7,17 @@ import { h, toast, erreur } from './ui.js';
 // tables concernées par chaque page
 export const TABLES = {
   sequencage: ['sequences', 'seances'],
-  progression: ['progression_cases', 'progression_semaines', 'progression_jours'],
-  fiches: ['fiches_sequence', 'fiches_seance', 'contrats', 'criteres', 'notes'],
+  progression: ['progression_cases', 'progression_semaines', 'progression_jours', 'seances_realisees', 'commentaires'],
+  fiches: ['fiches_sequence', 'fiches_seance', 'contrats', 'criteres', 'notes', 'sous_criteres', 'notes_sous'],
   couverture: ['couverture'],
   eleves: ['eleves'],
   resultats: ['evaluations', 'resultats', 'contrats'],
+  // script 59
+  validation: ['competences_manuelles'],
+  eleve: ['appreciations', 'competences_manuelles'],
+  epreuves: ['epreuves'],
+  annonces: ['annonces'],
+  seancesLibres: ['seances', 'fiches_seance', 'contrats', 'criteres', 'notes', 'sous_criteres', 'notes_sous'],
 };
 
 // « Progression · semaine 5 » / « jour 37 » (rangs dans le calendrier de la promotion) → date lisible
@@ -29,7 +35,7 @@ async function finEnregistrements() {
 }
 
 // fort : bouton bien visible, avec le nombre d'actions annulables (jusqu'à 10 affichées) et le raccourci Ctrl+Z
-export function boutonAnnuler(ctx, page, { fort = false } = {}) {
+export function boutonAnnuler(ctx, page, { fort = true } = {}) {
   if (!ctx.peutEcrire()) return null;
   const tables = TABLES[page];
   const compte = h('span', { class: 'compte-annuler' });

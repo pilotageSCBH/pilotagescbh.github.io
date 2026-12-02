@@ -51,6 +51,20 @@ export async function dessinerContrat(zone, opts) {
   const notesL = criteres.length ? await db.lire('notes', `critere_id=in.(${criteres.map((k) => k.id).join(',')})&order=critere_id,eleve_id`) : [];
   const notes = new Map(notesL.map((n) => [`${n.critere_id}:${n.eleve_id}`, n.valeur]));
   let voirRetires = false;
+  // sous-critères (script 60) : notés de 0 à 5 ; la note du critère en est la moyenne (calculée par la base)
+  let sous = null, notesSous = new Map();
+  async function chargerSous() {
+    if (!criteres.length) { sous = []; return; }
+    sous = await db.lire('sous_criteres', `critere_id=in.(${criteres.map((k) => k.id).join(',')})&order=critere_id,ordre,id`).catch(() => null);
+    if (sous?.length) notesSous = new Map((await db.lire('notes_sous', `sous_critere_id=in.(${sous.map((x) => x.id).join(',')})`)).map((n) => [`s${n.sous_critere_id}:${n.eleve_id}`, n.valeur]));
+  }
+  await chargerSous();
+  const sousDe = (k) => (sous || []).filter((x) => x.critere_id === k.id);
+  // notes des critères recalculées par la base après une note de sous-critère
+  async function relireNotes(k) {
+    const l = await db.lire('notes', `critere_id=eq.${k.id}`);
+    eleves.forEach((e) => notes.delete(`${k.id}:${e.id}`)); l.forEach((n) => notes.set(`${n.critere_id}:${n.eleve_id}`, n.valeur));
+  }
   // QCM couplés à cette fiche (script 30) : null si les QCM ne sont pas installés
   let qcmCouples = ctx.peutEcrire() ? await db.lire('qcm', `contrat_id=eq.${contrat.id}&order=titre`).catch(() => null) : null;
   async function dialogueQcm() {
@@ -123,7 +137,18 @@ export async function dessinerContrat(zone, opts) {
             if (!Number.isFinite(n) || n < 0) throw new Error('Coefficient : un nombre positif.');
             await db.modifier('criteres', k.id, { coefficient: n }); k.coefficient = n; dessiner();
           }, { lecture: !modif, classe: 'centre' })),
-          eleves.map((e) => celluleNote(k, e))));
+          eleves.map((e) => (sousDe(k).length ? celluleCalculee(k, e) : celluleNote(k, e)))));
+        // sous-critères du critère (notés ; la note du critère est leur moyenne)
+        if (k.actif) for (const sc of sousDe(k)) {
+          lignes.push(h('tr', { class: 'critere sous-critere' },
+            h('td', { class: 'texte-critere' }, h('span', { class: 'puce-sous' }, '↳'),
+              champ(sc.texte, async (v) => { await db.modifier('sous_criteres', sc.id, { texte: v }); sc.texte = v; }, { multi: true, lecture: !modif, placeholder: 'Sous-critère (ce qu’on observe)' }),
+              modif ? h('button', { class: 'icone petit', title: 'Supprimer ce sous-critère (et ses notes)', onclick: () => supprimerSous(sc, k) }, '✖') : null),
+            h('td', { class: 'coef gris' }, ''),
+            eleves.map((e) => celluleNote(k, e, sc))));
+        }
+        if (k.actif && modif && sous !== null) lignes.push(h('tr', { class: 'ajout-sous' }, h('td', { colspan: 2 },
+          h('button', { class: 'lien petit', type: 'button', title: 'Détailler ce critère en sous-critères notés : sa note sera leur moyenne', onclick: () => ajouterSous(k) }, '＋ sous-critère')), eleves.map(() => h('td', {}))));
       }
       lignes.push(h('tr', { class: 'ligne-moy' }, h('td', { colspan: 2 }, /^C\d/.test(t.code) ? `Niveau de la compétence ${t.code} (note / 5)` : type === 'sommatif' ? `Niveau · ${t.code} (note / 5)` : 'Note de l’objectif / 5'),
         eleves.map((e) => n5(moyenne(actifs(g), notes, e.id)))));
@@ -141,6 +166,8 @@ export async function dessinerContrat(zone, opts) {
           ? 'Critères = indicateurs de performance du référentiel pour chaque compétence de la séquence.'
           : 'Critères = résultats attendus du référentiel pour chaque objectif opérationnel de la séance.'),
         type === 'sommatif' && modif && !libre ? h('button', { class: 'btn petit', onclick: actualiser }, '↻ Ajouter les compétences ajoutées au séquençage') : null,
+        modif ? h('button', { class: 'btn petit', title: 'Remettre les critères du référentiel retirés et recréer ceux qui ont été effacés (les notes ne changent pas)', onclick: regenerer }, '↻ Régénérer les critères du référentiel') : null,
+        modif && (notes.size || notesSous.size) ? h('button', { class: 'btn petit danger-texte', title: 'Effacer toutes les notes de cette fiche (« ↶ Annuler » les remet)', onclick: effacerTout }, '🧹 Effacer toutes les notes') : null,
         libre && modif ? h('button', { class: 'btn petit', onclick: ajouterCompetences }, '＋ Compétences du référentiel') : null,
         libre && modif ? h('button', { class: 'btn petit', onclick: ajouterRubrique }, '＋ Rubrique libre') : null,
         modif ? boutonIA(() => configIA(groupes), 'btn petit') : null,
@@ -177,13 +204,19 @@ export async function dessinerContrat(zone, opts) {
       }))));
   }
 
-  function celluleNote(k, e) {
-    const cle = `${k.id}:${e.id}`, v = notes.get(cle) || '';
+  // note calculée d'un critère qui a des sous-critères (lecture seule)
+  function celluleCalculee(k, e) {
+    const v = notes.get(`${k.id}:${e.id}`) ?? '';
+    return h('td', { class: 'note calculee', title: 'Moyenne des sous-critères (calculée)' }, h('span', { class: 'note-sel n' + (v === '' ? 'vide' : v === 'NE' ? 'ne' : Math.floor(Number(v))) }, libNote(v)));
+  }
+  function celluleNote(k, e, sc = null) {
+    const cle = sc ? `s${sc.id}:${e.id}` : `${k.id}:${e.id}`, v = (sc ? notesSous.get(cle) : notes.get(cle)) || '';
     const classe = (x) => 'note-sel n' + (x === '' ? 'vide' : x === 'NE' ? 'ne' : Math.floor(Number(x))) + (/\.5$/.test(x) ? ' demi' : '');
     if (!v && !concerne(e, contrat.date_eval)) return h('td', { class: 'note hors', title: `${e.nom} ${e.prenom} est arrivé(e) dans la promotion après cette évaluation : non concerné(e)` }, 'n.c.');
     if (!modif || !k.actif) return h('td', { class: 'note' }, h('span', { class: classe(v) }, libNote(v)));
     const s = h('select', { class: classe(v), title: `${e.nom} ${e.prenom} · au clavier : 0 à 5, virgule = + 0,5 (ex. 2 puis , → 2,5), N = non évalué, Suppr = vider, Entrée = élève suivant`, 'data-cle': cle },
-      ['', ...VALEURS_NOTE, 'NE'].map((o) => h('option', { value: o, selected: o === v }, libNote(o))));
+      ['', ...VALEURS_NOTE, 'NE'].map((o) => h('option', { value: o, selected: o === v }, libNote(o))),
+      v ? h('option', { value: '__effacer' }, '✖ effacer') : null);
     // saisie au clavier : 0 à 5, virgule ou point (+ 0,5), N (non évalué), Suppr / Retour arrière (vider), Entrée (élève suivant), Maj+Entrée (précédent)
     s.addEventListener('keydown', (ev) => {
       const k2 = ev.key;
@@ -200,11 +233,18 @@ export async function dessinerContrat(zone, opts) {
       }
     });
     s.addEventListener('change', async () => {
-      const nv = s.value;
+      const nv = s.value === '__effacer' ? '' : s.value;
       try {
-        if (nv === '') await db.supprimer('notes', k.id, `eleve_id=eq.${e.id}&critere_id`).catch(() => {});
-        else await db.enregistrer('notes', [{ critere_id: k.id, eleve_id: e.id, valeur: nv }], 'critere_id,eleve_id');
-        if (nv === '') notes.delete(cle); else notes.set(cle, nv);
+        if (sc) {
+          if (nv === '') { if (v) await db.supprimer('notes_sous', sc.id, `eleve_id=eq.${e.id}&sous_critere_id`); }
+          else await db.enregistrer('notes_sous', [{ sous_critere_id: sc.id, eleve_id: e.id, valeur: nv }], 'sous_critere_id,eleve_id');
+          if (nv === '') notesSous.delete(cle); else notesSous.set(cle, nv);
+          await relireNotes(k);   // la note du critère (moyenne) vient d'être recalculée
+        } else {
+          if (nv === '') { if (v) await db.supprimer('notes', k.id, `eleve_id=eq.${e.id}&critere_id`); }
+          else await db.enregistrer('notes', [{ critere_id: k.id, eleve_id: e.id, valeur: nv }], 'critere_id,eleve_id');
+          if (nv === '') notes.delete(cle); else notes.set(cle, nv);
+        }
         const avaitFocus = document.activeElement === s;
         dessiner();
         if (avaitFocus) zone.querySelector(`select[data-cle="${cle}"]`)?.focus();   // la saisie au clavier continue
@@ -307,6 +347,44 @@ TÂCHE : pour chaque rubrique, propose 2 à 5 critères d’évaluation observab
       await db.rpc('contrat_sommatif', { s: opts.id });
       criteres = await db.lire('criteres', `contrat_id=eq.${contrat.id}&order=groupe_ordre,ordre,id`);
       toast('Contrat à jour'); dessiner();
+    } catch (e) { erreur(e); }
+  }
+
+  // effacer toutes les notes de la fiche (une seule action, annulable)
+  async function effacerTout() {
+    const n = notes.size + notesSous.size;
+    if (!(await confirmer('Effacer toutes les notes', `Effacer les ${n} note(s) de cette fiche contrat, pour tous les élèves ? Les critères ne changent pas. Le bouton « ↶ Annuler » peut les remettre.`, 'Effacer'))) return;
+    try {
+      await db.rpc('effacer_notes_contrat', { c: contrat.id });
+      notes.clear(); notesSous.clear(); toast('Notes effacées'); dessiner();
+    } catch (e) { erreur(/effacer_notes_contrat/.test(e.message) ? new Error('Exécutez d’abord le script 60_contrats_effacer_regenerer.sql dans Supabase.') : e); }
+  }
+  // remettre les critères du référentiel retirés et recréer ceux qui ont été effacés
+  async function regenerer() {
+    try {
+      const n = await db.rpc('regenerer_criteres', { c: contrat.id });
+      criteres = await db.lire('criteres', `contrat_id=eq.${contrat.id}&order=groupe_ordre,ordre,id`);
+      toast(n ? `${n} critère(s) du référentiel remis` : 'Tous les critères du référentiel sont déjà là'); dessiner();
+    } catch (e) { erreur(/regenerer_criteres/.test(e.message) ? new Error('Exécutez d’abord le script 60_contrats_effacer_regenerer.sql dans Supabase.') : e); }
+  }
+  // sous-critères
+  async function ajouterSous(k) {
+    try {
+      const n = sousDe(k).length;
+      const [sc] = await db.ajouter('sous_criteres', [{ critere_id: k.id, texte: '', ordre: n + 1 }]);
+      sous.push(sc);
+      if (!n && eleves.some((e) => notes.has(`${k.id}:${e.id}`))) toast('La note du critère sera désormais la moyenne de ses sous-critères');
+      dessiner();
+      setTimeout(() => [...zone.querySelectorAll('tr.sous-critere textarea')].pop()?.focus(), 50);
+    } catch (e) { erreur(e); }
+  }
+  async function supprimerSous(sc, k) {
+    const n = eleves.filter((e) => notesSous.has(`s${sc.id}:${e.id}`)).length;
+    if (!(await confirmer('Supprimer le sous-critère', `Supprimer ce sous-critère${n ? ` et ses ${n} note(s)` : ''} ? La note du critère est recalculée avec les autres sous-critères.`, 'Supprimer'))) return;
+    try {
+      await db.supprimer('sous_criteres', sc.id);
+      sous = sous.filter((x) => x.id !== sc.id); eleves.forEach((e) => notesSous.delete(`s${sc.id}:${e.id}`));
+      await relireNotes(k); dessiner();
     } catch (e) { erreur(e); }
   }
 

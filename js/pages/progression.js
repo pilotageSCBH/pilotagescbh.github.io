@@ -318,7 +318,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
           onclick: () => { vue = v; ecrire(CLE_VUE, v); garde.x = 0; garde.t = 0; dessiner(); } }, t))),
         h('div', { class: 'bascule' }, [0, 1].map((a) => h('button', { class: 'btn' + (a === annee ? ' principal' : ''),
           onclick: () => { annee = a; ecrire(CLE_AN, String(a)); garde.t = 0; garde.x = 0; dessiner(); } }, a === 0 ? '1re année' : '2e année'))),
-        eleve ? null : boutonAnnuler(ctx, 'progression', { fort: true }),
+        eleve ? null : boutonAnnuler(ctx, 'progression'),
         !eleve && detail && ctx.enseigne(mats[0].id) ? h('button', { class: 'btn danger-texte', title: `Vider toute la progression de ${mats[0].nom} (cette promotion) pour repartir de zéro`, onclick: () => viergeMatiere(mats[0]) }, '⟲  Progression vierge') : null,
         eleve ? null : h('button', { class: 'btn', onclick: () => imprimer('A3 landscape') }, '🖶  Imprimer'),
         eleve ? null : h('button', { class: 'btn', onclick: () => telechargerPDF(mats) }, '⬇  PDF A3'),

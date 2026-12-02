@@ -5,6 +5,7 @@
 import { db } from '../api.js';
 import { h, vider, toast, erreur, confirmer, fenetre, heures } from '../ui.js';
 import { codesDans, enListe } from '../ia.js';
+import { boutonAnnuler } from '../annuler.js';
 
 const installe = (e) => !/promotion_id|matiere_id|seances_rattachement|sequence_id/.test(String(e?.message || e));
 
@@ -22,7 +23,7 @@ export async function pageSeancesLibres(zone, arg, ctx) {
     h('header', { class: 'entete-page' },
       h('div', {}, h('h1', {}, '🧩  Séances hors séquence'),
         h('p', { class: 'sous-titre' }, `Documents pédagogiques · Fiches de préparation  ·  Promotion ${P.libelle}`)),
-      h('div', { class: 'actions-page' }, peutCreer ? h('button', { class: 'btn principal', onclick: () => creer(ctx) }, '＋  Nouvelle séance hors séquence') : null)),
+      h('div', { class: 'actions-page' }, peutCreer ? boutonAnnuler(ctx, 'seancesLibres') : null, peutCreer ? h('button', { class: 'btn principal', onclick: () => creer(ctx) }, '＋  Nouvelle séance hors séquence') : null)),
     h('p', { class: 'aide' }, 'Pour les cas particuliers (rattrapage, intervention extérieure, visite d’entreprise ou de chantier…) : une séance qui n’appartient à aucune séquence, avec sa fiche de déroulement et sa fiche contrat formatif. '
       + 'Elle n’apparaît ni dans le séquençage, ni dans la progression. Supprimer la séance supprime ses fiches.'),
     h('section', { class: 'grille-libres' }, ctx.matieres.map((m) => {

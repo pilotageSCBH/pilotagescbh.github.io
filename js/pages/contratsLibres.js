@@ -5,6 +5,7 @@ import { db } from '../api.js';
 import { h, vider, champ, toast, erreur, confirmer, fenetre, imprimer, dateFr } from '../ui.js';
 import { dessinerContrat, choixCompetences } from './contrat.js';
 import { voitDoc, nonPartage, boutonPartageDoc } from '../partageDocs.js';
+import { boutonAnnuler } from '../annuler.js';
 
 const TYPES = { formatif: ['Fiche contrat formatif', '✅'], sommatif: ['Fiche contrat sommatif', '🏁'] };
 
@@ -91,6 +92,7 @@ async function fiche(zone, id, ctx) {
         h('p', { class: 'sous-titre' }, `${m.nom}  ·  ${TYPES[c.type][0]} hors séquence  ·  Promotion ${promo?.libelle || ''}`)),
       h('div', { class: 'actions-page' },
         h('a', { class: 'btn', href: '#/contrats' }, '☰  Tous les contrats hors séquence'),
+        boutonAnnuler(ctx, 'fiches'),
         placePartage,
         h('button', { class: 'btn', onclick: () => imprimer('A4 landscape') }, '🖶  Imprimer'),
         modif ? h('button', { class: 'btn danger', onclick: async () => {

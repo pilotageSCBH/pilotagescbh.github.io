@@ -5,6 +5,7 @@ import { db } from '../api.js';
 import { h, vider, imprimer, fenetre, toast, erreur, dateFr } from '../ui.js';
 import { moyenne, niveau, arrondi } from './contrat.js';
 import { acquisAnterieurs, fusionnerAcquis, badgeRedoublant, badgePap, chargerManuelles, ajouterManuelles } from '../redoublants.js';
+import { boutonAnnuler } from '../annuler.js';
 
 const CODES_MAT = { Projet: 'PR', Analyse: 'AD', Orga: 'OR', Labo: 'LA', 'Étude': 'EA', Atelier: 'AT' };
 
@@ -56,7 +57,7 @@ export async function pageValidation(zone, _arg, ctx) {
   vider(zone,
     h('header', { class: 'entete-page ecran' }, h('div', {}, h('h1', {}, 'Validation des compétences'),
       h('p', { class: 'sous-titre' }, `Promotion ${ctx.promo.libelle}  ·  ${eleves.length} élèves  ·  ${contrats.length} contrat(s) sommatif(s)`)),
-      h('div', { class: 'actions-page' }, h('button', { class: 'btn', onclick: () => imprimer('A3 landscape') }, '🖶  Imprimer (A3 paysage)'))),
+      h('div', { class: 'actions-page' }, boutonAnnuler(ctx, 'validation'), h('button', { class: 'btn', onclick: () => imprimer('A3 landscape') }, '🖶  Imprimer (A3 paysage)'))),
     h('p', { class: 'aide ecran' }, 'Meilleure évaluation obtenue dans les contrats sommatifs de toutes les matières (à égalité, la plus récente). Dans chaque case : niveau, date et matière ('
       + ctx.matieres.map((m) => `${codeMat(m)} ${m.nom}`).join(' · ') + ').'
       + (manuelles ? (ctx.peutEcrire() ? ' Cliquer une case sert à évaluer la compétence HORS fiche contrat (par exemple observée en entreprise ou en stage) ; les notes des fiches contrats se saisissent dans les fiches contrats. Une case évaluée hors contrat est marquée d’un coin et de « ENT ».' : ' « ENT » : compétence évaluée directement, par exemple en entreprise.') : '')

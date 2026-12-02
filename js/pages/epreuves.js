@@ -7,6 +7,7 @@ import { h, vider, toast, erreur, fenetre, confirmer, dateFr, imprimer } from '.
 import { niveau } from './contrat.js';
 import { meilleursNiveaux, codesDe } from '../competencesPromo.js';
 import { badgeRedoublant, badgePap } from '../redoublants.js';
+import { boutonAnnuler } from '../annuler.js';
 
 // règlement d'examen du BTS SCBH (annexe IV) et compétences évaluées par unité (annexe V) — candidats scolaires
 export const EPREUVES_SCBH = [
@@ -144,6 +145,7 @@ export async function pageEpreuves(zone, _arg, ctx) {
     h('header', { class: 'entete-page' },
       h('div', {}, h('h1', {}, '🎓  Épreuves et CCF'), sousTitre),
       h('div', { class: 'actions-page' },
+        modif ? boutonAnnuler(ctx, 'epreuves') : null,
         modif ? h('button', { class: 'btn', onclick: importer, title: 'Ajouter les épreuves du règlement d’examen du BTS SCBH qui manquent' }, '⇩ Épreuves du BTS SCBH') : null,
         modif ? h('button', { class: 'btn principal', onclick: () => editer(null) }, '＋ Épreuve') : null,
         h('button', { class: 'btn', onclick: () => { epreuves.forEach((x) => ouvertes.add(x.id)); dessiner(); setTimeout(() => imprimer('A4 landscape'), 300); } }, '🖶  Imprimer / PDF'))),

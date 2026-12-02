@@ -4,6 +4,7 @@ import { db } from '../api.js';
 import { h, vider, toast, erreur, fenetre, confirmer, dateFr } from '../ui.js';
 import { chargerCollegues, nomCollegue } from '../ressources.js';
 import { apercuEleve } from '../app.js';
+import { boutonAnnuler } from '../annuler.js';
 
 export async function pageAnnonces(zone, _arg, ctx) {
   const P = ctx.promo, modif = ctx.peutEcrire();
@@ -61,6 +62,7 @@ export async function pageAnnonces(zone, _arg, ctx) {
       h('div', {}, h('h1', {}, '📣  Annonces aux élèves'), h('p', { class: 'sous-titre' }, `Promotion ${P.libelle} · affichées en haut de « Ma semaine » dans l’espace élève`)),
       h('div', { class: 'actions-page' },
         h('button', { class: 'btn', onclick: () => apercuEleve(P.id), title: 'Voir l’espace élève de cette promotion comme un élève fictif' }, '👁  Voir comme un élève'),
+        modif ? boutonAnnuler(ctx, 'annonces') : null,
         modif ? h('button', { class: 'btn principal', onclick: () => editer(null) }, '＋  Nouvelle annonce') : null)),
     corps);
   dessiner();

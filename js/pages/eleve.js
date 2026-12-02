@@ -8,6 +8,7 @@ import { barresH, courbe, anneau, carteGraph } from '../graphiques.js';
 import { telecharger, nomFichier } from '../echange.js';
 import { chargerCollegues, nomCollegue } from '../ressources.js';
 import { acquisAnterieurs, fusionnerAcquis, badgeRedoublant, badgePap, libPromo, concerne, chargerManuelles, ajouterManuelles } from '../redoublants.js';
+import { boutonAnnuler } from '../annuler.js';
 
 const CLE_PER = 'pilotage-scbh-eleve-periode';
 const lire = (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } };
@@ -101,6 +102,7 @@ export async function pageEleve(zone, arg, ctx) {
       h('header', { class: 'entete-page' },
         h('div', {}, h('h1', {}, 'Fiche élève et livret de compétences'), h('p', { class: 'sous-titre' }, `Promotion ${P.libelle}  ·  ${eleves.length} élève(s)  ·  ${per[1]}`)),
         h('div', { class: 'actions-page' },
+          boutonAnnuler(ctx, 'eleve'),
           h('button', { class: 'btn', title: 'Élève précédent', onclick: () => { idx = (idx - 1 + eleves.length) % eleves.length; location.hash = '#/eleve/' + eleves[idx].id; } }, '◀'),
           h('select', { class: 'champ choix-mat', onchange: (ev2) => { location.hash = '#/eleve/' + ev2.target.value; } },
             eleves.map((x) => h('option', { value: x.id, selected: x.id === e.id }, `${x.nom} ${x.prenom}`))),
