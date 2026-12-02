@@ -20,8 +20,8 @@ export function niveau(n) {
 // notes d'un critère : 0 à 5 par demi-points (valeur enregistrée « 2.5 », affichée « 2,5 »), ou NE (non évalué)
 export const VALEURS_NOTE = ['0', '0.5', '1', '1.5', '2', '2.5', '3', '3.5', '4', '4.5', '5'];
 export const libNote = (v) => String(v ?? '').replace('.', ',');
-// note finale sur 20 d'une fiche contrat : moyenne sur 5 × 4, arrondie au demi-point supérieur (13,2 → 13,5 ; 13,5 → 13,5)
-export const sur20 = (f) => (f === null || f === undefined ? null : Math.ceil(f * 8 - 1e-9) / 2);
+// note finale sur 20 d'une fiche contrat : moyenne sur 5 × 4 (affichée avec une décimale)
+export const sur20 = (f) => (f === null || f === undefined ? null : f * 4);
 export const arrondi = (n) => (n === null ? '' : String(Math.round(n * 10) / 10).replace('.', ','));
 // moyenne pondérée des notes (0 à 5) d'un élève sur une liste de critères ; null si aucune note chiffrée
 export function moyenne(criteres, notes, eleveId) {
@@ -167,7 +167,7 @@ export async function dessinerContrat(zone, opts) {
           ? 'Critères = indicateurs de performance du référentiel pour chaque compétence de la séquence.'
           : 'Critères = résultats attendus du référentiel pour chaque objectif opérationnel de la séance.'),
         type === 'sommatif' && modif && !libre ? h('button', { class: 'btn petit', onclick: actualiser }, '↻ Ajouter les compétences ajoutées au séquençage') : null,
-        modif ? h('button', { class: 'btn petit', title: 'Remettre les critères du référentiel retirés et recréer ceux qui ont été effacés (les notes ne changent pas)', onclick: regenerer }, '↻ Régénérer les critères du référentiel') : null,
+        modif ? h('button', { class: 'btn petit', title: 'Remettre tous les critères comme dans le référentiel', onclick: regenerer }, '↻ Régénérer les critères du référentiel') : null,
         modif && (notes.size || notesSous.size) ? h('button', { class: 'btn petit danger-texte', title: 'Effacer toutes les notes de cette fiche (« ↶ Annuler » les remet)', onclick: effacerTout }, '🧹 Effacer toutes les notes') : null,
         libre && modif ? h('button', { class: 'btn petit', onclick: ajouterCompetences }, '＋ Compétences du référentiel') : null,
         libre && modif ? h('button', { class: 'btn petit', onclick: ajouterRubrique }, '＋ Rubrique libre') : null,
@@ -353,10 +353,11 @@ TÂCHE : pour chaque rubrique, propose 2 à 5 critères d’évaluation observab
   }
   // remettre les critères du référentiel retirés et recréer ceux qui ont été effacés
   async function regenerer() {
+    if (!(await confirmer('Régénérer les critères du référentiel', 'Remettre tous les critères comme dans le référentiel ? Les critères retirés ou effacés sont remis, les textes d’origine rétablis, les critères ajoutés à la main dans ces rubriques supprimés (avec leurs notes), les rubriques qui ne correspondent plus à la séquence ou à la séance retirées. Les notes et sous-critères des autres critères restent. « ↶ Annuler » remet la fiche comme avant.', 'Régénérer'))) return;
     try {
       const n = await db.rpc('regenerer_criteres', { c: contrat.id });
       criteres = await db.lire('criteres', `contrat_id=eq.${contrat.id}&order=groupe_ordre,ordre,id`);
-      toast(n ? `${n} critère(s) du référentiel remis` : 'Tous les critères du référentiel sont déjà là'); dessiner();
+      toast(n ? 'Critères remis comme dans le référentiel' : 'Les critères sont déjà ceux du référentiel'); await chargerSous(); dessiner();
     } catch (e) { erreur(/regenerer_criteres/.test(e.message) ? new Error('Exécutez d’abord le script 60_contrats_effacer_regenerer.sql dans Supabase.') : e); }
   }
   // sous-critères
