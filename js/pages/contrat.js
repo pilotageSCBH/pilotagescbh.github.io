@@ -122,8 +122,7 @@ export async function dessinerContrat(zone, opts) {
     for (const g of groupes) {
       const t = opts.titreGroupe(g.nom);
       lignes.push(h('tr', { class: 'groupe' },
-        h('td', { colspan: 2 }, h('b', {}, t.code), t.libelle ? ' · ' + t.libelle : '',
-          modif ? h('button', { class: 'lien petit clair', onclick: () => ajouterCritere(g) }, '＋ critère') : null),
+        h('td', { colspan: 2 }, h('b', {}, t.code), t.libelle ? ' · ' + t.libelle : ''),   // plus d'ajout manuel de critère : on détaille avec des sous-critères
         eleves.map(() => h('td', {}))));
       for (const k of g.criteres) {
         if (!k.actif && !voirRetires) continue;
@@ -316,16 +315,6 @@ TÂCHE : pour chaque rubrique, propose 2 à 5 critères d’évaluation observab
     };
   }
 
-  async function ajouterCritere(g) {
-    const ordre = Math.max(0, ...g.criteres.map((k) => k.ordre)) + 1;
-    try {
-      const k = await db.ajouter('criteres', { contrat_id: contrat.id, groupe: g.nom, groupe_ordre: g.ordre, ordre, texte: '', libre: true });
-      criteres.push(k); criteres.sort((a, b) => a.groupe_ordre - b.groupe_ordre || a.ordre - b.ordre || a.id - b.id);
-      dessiner();
-      const t = zone.querySelectorAll('tr.critere textarea')[criteres.filter((x) => x.actif || voirRetires).indexOf(k)];
-      if (t) t.focus();
-    } catch (e) { erreur(e); }
-  }
   async function retirer(k) {
     const n = eleves.filter((e) => notes.has(`${k.id}:${e.id}`)).length;
     if (!(await confirmer('Retirer le critère', `Retirer ce critère${n ? ` et ses ${n} note(s)` : ''} ?` + (k.libre ? '' : ' (Il pourra être remis : « voir les critères retirés ».)'), 'Retirer'))) return;
