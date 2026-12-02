@@ -2670,3 +2670,4 @@ tr.ajout-sous td { padding: 0 8px 4px 26px; border-top: 0; }
 td.note.calculee { background: #F2F6F5; }
 td.note.calculee .note-sel { font-style: italic; }
 @media print { tr.ajout-sous { display: none; } }
+.texte-ref { padding: 6px 8px; font-size: 13px; line-height: 1.35; color: var(--fonce, #1d2b29); }

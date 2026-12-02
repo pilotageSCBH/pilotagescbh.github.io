@@ -128,7 +128,9 @@ export async function dessinerContrat(zone, opts) {
         if (!k.actif && !voirRetires) continue;
         lignes.push(h('tr', { class: 'critere' + (k.actif ? '' : ' retire') },
           h('td', { class: 'texte-critere' },
-            champ(k.texte, async (v) => { await db.modifier('criteres', k.id, { texte: v }); k.texte = v; }, { multi: true, lecture: !modif, placeholder: 'Critère d’évaluation observable' }),
+            // critère tiré du référentiel : texte non modifiable (on peut le retirer, ou le détailler en sous-critères)
+            k.libre ? champ(k.texte, async (v) => { await db.modifier('criteres', k.id, { texte: v }); k.texte = v; }, { multi: true, lecture: !modif, placeholder: 'Critère d’évaluation observable' })
+              : h('div', { class: 'texte-ref', title: modif ? 'Critère tiré du référentiel : non modifiable (✖ pour le retirer, « ＋ sous-critère » pour le détailler)' : '' }, k.texte),
             modif ? (k.actif ? h('button', { class: 'icone petit', title: 'Retirer ce critère', onclick: () => retirer(k) }, '✖')
               : h('button', { class: 'lien petit', onclick: () => remettre(k) }, 'remettre')) : null),
           h('td', { class: 'coef' }, champ(String(k.coefficient), async (v) => {
@@ -281,7 +283,7 @@ TÂCHE : pour chaque rubrique, propose 2 à 5 critères d’évaluation observab
         B.filter((b) => b.nom === 'RUBRIQUE').forEach((b, j) => {
           const c = champs(b.corps, { num: ['Numéro', 'Rubrique', 'N°'], crit: ['Critères', 'Critères d’évaluation', 'Critères d\'évaluation', 'Indicateurs'] });
           const n = parseInt(c.num, 10) || j + 1, g = groupes[n - 1];
-          if (!g || !c.crit) return;
+          if (!g || !c.crit || g.criteres.some((x) => !x.libre)) return;   // rubrique du référentiel : critères imposés
           const ks = c.crit.split('\n').map((l) => l.replace(/^\s*(?:[-*•–]+|\d+[.)])\s*/, '').trim()).filter(Boolean).map((l) => {
             const m = l.match(/[\s(\[]*(?:coef(?:ficient)?\.?\s*:?\s*|×\s*|x\s*)(\d+(?:[.,]\d+)?)\s*[)\]]?\s*$/i);
             return { texte: (m ? l.slice(0, m.index) : l).replace(/[\s–-]+$/, '').trim(), coef: m ? Number(m[1].replace(',', '.')) : 1 };
@@ -300,9 +302,10 @@ TÂCHE : pour chaque rubrique, propose 2 à 5 critères d’évaluation observab
         let nk = 0;
         for (const [i, r] of d.rubriques.entries()) {
           if (!coches.has('r-' + i)) continue;
+          if (r.g.criteres.some((x) => !x.libre)) continue;   // rubrique du référentiel : ses critères ne sont ni ajoutés ni réécrits (sous-critères à la main)
           // « Remplacer » : les critères de la rubrique sans note sont retirés (ceux du référentiel restent récupérables)
           // les critères libres restés vides sont toujours supprimés
-          for (const k of r.g.criteres.filter((x) => x.actif && !aNotes(x) && (remplacer || (x.libre && !x.texte.trim())))) {
+          for (const k of r.g.criteres.filter((x) => x.actif && x.libre && !aNotes(x) && (remplacer || !x.texte.trim()))) {   // critères du référentiel : jamais réécrits
             if (k.libre) await db.supprimer('criteres', k.id); else await db.modifier('criteres', k.id, { actif: false });
           }
           let ordre = Math.max(0, ...r.g.criteres.map((k) => k.ordre));
