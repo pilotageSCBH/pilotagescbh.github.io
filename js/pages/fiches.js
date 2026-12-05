@@ -25,6 +25,20 @@ const phaseVide = () => ({ id: idPhase(), phase: '', activite: '', enseignant: '
 const FORMATIVE_SEQ = 'Évaluations formatives : en fin de chaque séance, 20 minutes, sous forme de QCM sur le site.';
 const FORMATIVE_SEANCE = 'Évaluation formative : en fin de séance, 20 minutes, sous forme de QCM sur le site.';
 const SOMMATIVE = 'Évaluation sommative : à la fin de la séquence, de type devoir surveillé, 2 heures.';
+// fiche de préparation harmonisée avec le séquençage : prérequis (séances antérieures hors de la séquence, toutes
+// matières, + texte libre) et cours / ressources de toutes les séances, sans doublon
+async function prerequisSequence(ctx, seances) {
+  const dedans = new Set(seances.map((x) => x.id));
+  const ids = [...new Set(seances.flatMap((x) => (x.prerequis || []).map(Number)))].filter((id) => !dedans.has(id));
+  const pre = ids.length ? await db.lire('seances', `id=in.(${ids.join(',')})`).catch(() => []) : [];
+  const seqIds = [...new Set(pre.map((y) => y.sequence_id).filter(Boolean))];
+  const preSeq = seqIds.length ? await db.lire('sequences', `id=in.(${seqIds.join(',')})`).catch(() => []) : [];
+  const l = pre.map((y) => { const q = preSeq.find((z) => z.id === y.sequence_id); const mm = ctx.matieres.find((z) => z.id === (q?.matiere_id ?? y.matiere_id));
+    return { t: `${ctx.codeMat(mm)} ${q ? q.numero + '.' : 'HS.'}${y.numero} · ${y.titre || 'sans titre'}`, r: [ctx.matieres.indexOf(mm), q?.numero ?? 1e6, y.numero] }; })
+    .sort((a, b) => a.r[0] - b.r[0] || a.r[1] - b.r[1] || a.r[2] - b.r[2]).map((x) => x.t);
+  return [...new Set([...l, ...seances.flatMap((x) => String(x.prerequis_texte || '').split('\n')).map((t) => t.trim()).filter(Boolean)])];
+}
+const unionLignes = (seances, f) => [...new Set(seances.flatMap((x) => String(f(x) || '').split('\n')).map((t) => t.trim()).filter(Boolean))];
 // codes (compétences ou savoirs) de toutes les séances, sans doublon, dans l'ordre du référentiel
 const unionCodes = (seances, col, liste) => { const o = new Map((liste || []).map((c, i) => [c.code, i])); return [...new Set(seances.flatMap((x) => x[col] || []))].sort((a, b) => (o.get(a) ?? 1e6) - (o.get(b) ?? 1e6) || String(a).localeCompare(String(b))); };
 export const numSeance = (sq, x) => (sq.hors ? 'hors séquence' : `${sq.numero}.${x.numero}`);
@@ -191,8 +205,10 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
     // modalités d'évaluation proposées : une évaluation formative de 20 min à la fin de chaque séance
     // ancien texte des modalités (saisi ou proposé) : supprimé, la rubrique est désormais un texte fixe
     if (modif && String(ficheSeq.modalites || '').trim()) { try { await maj('modalites')(''); ficheSeq.modalites = ''; } catch { /* lecture seule */ } }
-    const RUB = [      ['prerequis', 'Prérequis', 'Prérequis nécessaires (savoirs et savoir-faire, une ligne par prérequis)'],
-      ['ressources', 'Ressources', 'Ressources et supports (documents, logiciels, matériel, normes, DTU, sites de référence)']];
+    const lPre = await prerequisSequence(ctx, seances);
+    const lCours = unionLignes(seances, coursMobilises), lRess = unionLignes(seances, ressourcesSeance);
+    const RUB = [      ['prerequis', 'Prérequis', 'Compléments aux prérequis du séquençage (une ligne par prérequis ; ne pas répéter ceux du séquençage)'],
+      ['ressources', 'Ressources', 'Compléments aux cours et ressources du séquençage (logiciels, matériel, normes, DTU, sites de référence ; ne pas répéter ceux du séquençage)']];
     const ia = modif ? boutonIA(() => ({
       titre: `Fiche de préparation · séquence ${sq.numero}`,
       demande: async () => `DOCUMENT À REMPLIR : la fiche de préparation de la séquence ${sq.numero}.\n${contexteSequence()}\n\nContenu actuel de la fiche :\n${RUB.map(([k, n]) => `${n} : ${ficheSeq[k] ? ficheSeq[k].replace(/\n/g, ' / ') : '(vide)'}`).join('\n')}\n\n`
@@ -220,16 +236,23 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
       h('div', { class: 'rubrique' }, h('h3', {}, 'Objectif principal'), h('p', { class: 'fort' }, sq.objectif || '—')),
       // compétences et savoirs associés visés : ceux des séances (séquençage), détaillés avec leur libellé
       h('div', { class: 'rubrique' }, h('h3', {}, 'Compétences visées'), codes(unionCodes(seances, 'competences', ref.competences), ref.comp),
-        h('p', { class: 'aide ecran' }, 'Reprises des séances du séquençage : à modifier dans le séquençage.')),
+),
       h('div', { class: 'rubrique' }, h('h3', {}, 'Savoirs associés'), codes(unionCodes(seances, 'savoirs', ref.savoirs), ref.sav)),
-      zoneTexte('Prérequis', ficheSeq.prerequis, maj('prerequis')),
+      h('div', { class: 'rubrique' }, h('h3', {}, 'Prérequis'),
+        lPre.length ? h('ul', { class: 'auto-seq' }, lPre.map((t) => h('li', {}, t))) : h('p', { class: 'vide' }, 'Aucun prérequis dans le séquençage.'),
+        modif || ficheSeq.prerequis ? champ(ficheSeq.prerequis || '', maj('prerequis'), { multi: true, lecture: !modif, placeholder: 'Compléments (facultatif)' }) : null),
       h('div', { class: 'rubrique' }, h('h3', {}, 'Séances de la séquence'),
-        h('table', { class: 'table-fiche auto' }, h('thead', {}, h('tr', {}, ['N°', 'Séance', 'Durée', 'Objectif intermédiaire', 'Compétences', 'Savoirs'].map((t) => h('th', {}, t)))),
+        h('table', { class: 'table-fiche auto' }, h('thead', {}, h('tr', {}, ['N°', 'Séance', 'Durée', 'Objectif intermédiaire', 'Objectifs opérationnels', 'Compétences', 'Savoirs'].map((t) => h('th', {}, t)))),
           h('tbody', {}, seances.map((x) => h('tr', {}, h('td', { class: 'num' }, `${numSeance(sq, x)}`), h('td', { class: 'fort' }, x.titre),
-            h('td', { class: 'centre' }, heures(x.duree == null ? null : Number(x.duree))), h('td', {}, x.objectif_inter),
+            h('td', { class: 'centre' }, heures(x.duree == null ? null : Number(x.duree))), h('td', {}, x.objectif_inter), h('td', { class: 'petit pre' }, x.objectifs_ops || ''),
             h('td', { class: 'petit' }, (x.competences || []).join(' ')), h('td', { class: 'petit' }, (x.savoirs || []).join(' '))))))),
       h('div', { class: 'rubrique' }, h('h3', {}, 'Modalités d’évaluation'), h('p', {}, FORMATIVE_SEQ), h('p', {}, SOMMATIVE)),
-      zoneTexte('Ressources et supports', ficheSeq.ressources, maj('ressources')),
+      h('div', { class: 'rubrique' }, h('h3', {}, 'Cours mobilisés'),
+        lCours.length ? h('ul', { class: 'auto-seq' }, lCours.map((t) => h('li', {}, t))) : h('p', { class: 'vide' }, 'Aucun cours dans le séquençage.')),
+      h('div', { class: 'rubrique' }, h('h3', {}, 'Ressources et supports'),
+        lRess.length ? h('ul', { class: 'auto-seq' }, lRess.map((t) => h('li', {}, t))) : h('p', { class: 'vide' }, 'Aucune ressource dans le séquençage.'),
+        modif || ficheSeq.ressources ? champ(ficheSeq.ressources || '', maj('ressources'), { multi: true, lecture: !modif, placeholder: 'Compléments (facultatif)' }) : null,
+        h('p', { class: 'aide ecran' }, 'Prérequis, objectifs, cours, ressources, compétences et savoirs : repris du séquençage, à modifier dans le séquençage.')),
       zoneTexte('Bilan de la séquence', ficheSeq.bilan, maj('bilan'), 'Après la séquence : ce qui a fonctionné, à améliorer…')));
     ajusterTout(fiche);
   }
@@ -727,6 +750,7 @@ export async function contexteSequence(sq, ctx) {
 export async function modelesSequence(S, ctx, choisis) {
   const { sq, m, ref, seances, actifs, effectif, profs, promo, volume } = S;
   const d = await exportSequence(sq);
+  const preExport = await prerequisSequence(ctx, seances);
   const elevesL = actifs.slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr') || a.prenom.localeCompare(b.prenom, 'fr'));
   const dt = (v) => (v ? new Date(v + 'T12:00').toLocaleDateString('fr-FR') : '');
   const codes = (l, idx) => (l || []).map((c) => `${c}  ${idx[c]?.libelle || ''}`).join('\n');
@@ -773,11 +797,11 @@ export async function modelesSequence(S, ctx, choisis) {
       out.push({ fichier: `${num(0)}_Fiche_de_preparation_sequence_${sq.numero}.pdf`, titre: `Fiche de préparation · séquence ${sq.numero}`, pied, blocs: [
         { t: 'titre', texte: 'FICHE DE PRÉPARATION DE SÉQUENCE', sous: `Séquence ${sq.numero} · ${sq.intitule || ''}`, couleur: m.couleur },
         { t: 'infos', paires: [['Matière', m.nom], ['Enseignant', profs], ['Promotion', promo], ['Effectif', effectif], ['Volume', volume]] },
-        R('Objectif principal', sq.objectif, { gras: true, gris: true }), R('Compétences visées', codes(unionCodes(seances, 'competences', ref.competences), ref.comp), { gris: true }), R('Savoirs associés', codes(unionCodes(seances, 'savoirs', ref.savoirs), ref.sav), { gris: true }), R('Prérequis', p.prerequis),
-        { t: 'table', titre: 'Séances de la séquence', colonnes: [{ titre: 'N°', part: 5, gras: true }, { titre: 'Séance', part: 22, gras: true }, { titre: 'Durée', part: 7 },
-          { titre: 'Objectif intermédiaire', part: 34 }, { titre: 'Compétences', part: 14 }, { titre: 'Savoirs', part: 18 }],
-        lignes: seances.map((y) => [`${sq.numero}.${y.numero}`, y.titre, heures(y.duree == null ? null : Number(y.duree)), y.objectif_inter, (y.competences || []).join(' '), (y.savoirs || []).join(' ')]) },
-        R('Modalités d’évaluation', FORMATIVE_SEQ + '\n' + SOMMATIVE), R('Ressources et supports', p.ressources), R('Bilan de la séquence', p.bilan)] });
+        R('Objectif principal', sq.objectif, { gras: true, gris: true }), R('Compétences visées', codes(unionCodes(seances, 'competences', ref.competences), ref.comp), { gris: true }), R('Savoirs associés', codes(unionCodes(seances, 'savoirs', ref.savoirs), ref.sav), { gris: true }), R('Prérequis', [...preExport, p.prerequis].filter((t) => t && String(t).trim()).join('\n') || '—', { gris: true }),
+        { t: 'table', titre: 'Séances de la séquence', colonnes: [{ titre: 'N°', part: 5, gras: true }, { titre: 'Séance', part: 16, gras: true }, { titre: 'Durée', part: 6 },
+          { titre: 'Objectif intermédiaire', part: 22 }, { titre: 'Objectifs opérationnels', part: 25 }, { titre: 'Compétences', part: 12 }, { titre: 'Savoirs', part: 14 }],
+        lignes: seances.map((y) => [`${sq.numero}.${y.numero}`, y.titre, heures(y.duree == null ? null : Number(y.duree)), y.objectif_inter, y.objectifs_ops || '', (y.competences || []).join(' '), (y.savoirs || []).join(' ')]) },
+        R('Modalités d’évaluation', FORMATIVE_SEQ + '\n' + SOMMATIVE), R('Cours mobilisés', unionLignes(seances, coursMobilises).join('\n') || '—', { gris: true }), R('Ressources et supports', [...unionLignes(seances, ressourcesSeance), p.ressources].filter((t) => t && String(t).trim()).join('\n') || '—', { gris: true }), R('Bilan de la séquence', p.bilan)] });
     } else if (k === 'sommatif') {
       out.push({ fichier: `${num(1)}_Fiche_contrat_sommatif_sequence_${sq.numero}.pdf`, titre: `Fiche contrat sommatif · séquence ${sq.numero}`, pied,
         blocs: await contrat('sommatif', sq.id, `Séquence ${sq.numero} · ${sq.intitule || ''}`, (g) => `${g} · ${ref.comp[g]?.libelle || ''}`) });
