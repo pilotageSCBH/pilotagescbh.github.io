@@ -24,6 +24,7 @@ const phaseVide = () => ({ id: idPhase(), phase: '', activite: '', enseignant: '
 // évaluations formatives : texte fixe (fiches de préparation et de déroulement) ; rien n'est saisi dans ces rubriques
 const FORMATIVE_SEQ = 'Évaluations formatives : en fin de chaque séance, 20 minutes, sous forme de QCM sur le site.';
 const FORMATIVE_SEANCE = 'Évaluation formative : en fin de séance, 20 minutes, sous forme de QCM sur le site.';
+const SOMMATIVE = 'Évaluation sommative : à la fin de la séquence, de type devoir surveillé, 2 heures.';
 // codes (compétences ou savoirs) de toutes les séances, sans doublon, dans l'ordre du référentiel
 const unionCodes = (seances, col, liste) => { const o = new Map((liste || []).map((c, i) => [c.code, i])); return [...new Set(seances.flatMap((x) => x[col] || []))].sort((a, b) => (o.get(a) ?? 1e6) - (o.get(b) ?? 1e6) || String(a).localeCompare(String(b))); };
 export const numSeance = (sq, x) => (sq.hors ? 'hors séquence' : `${sq.numero}.${x.numero}`);
@@ -227,7 +228,7 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
           h('tbody', {}, seances.map((x) => h('tr', {}, h('td', { class: 'num' }, `${numSeance(sq, x)}`), h('td', { class: 'fort' }, x.titre),
             h('td', { class: 'centre' }, heures(x.duree == null ? null : Number(x.duree))), h('td', {}, x.objectif_inter),
             h('td', { class: 'petit' }, (x.competences || []).join(' ')), h('td', { class: 'petit' }, (x.savoirs || []).join(' '))))))),
-      h('div', { class: 'rubrique' }, h('h3', {}, 'Modalités d’évaluation'), h('p', {}, FORMATIVE_SEQ)),
+      h('div', { class: 'rubrique' }, h('h3', {}, 'Modalités d’évaluation'), h('p', {}, FORMATIVE_SEQ), h('p', {}, SOMMATIVE)),
       zoneTexte('Ressources et supports', ficheSeq.ressources, maj('ressources')),
       zoneTexte('Bilan de la séquence', ficheSeq.bilan, maj('bilan'), 'Après la séquence : ce qui a fonctionné, à améliorer…')));
     ajusterTout(fiche);
@@ -776,7 +777,7 @@ export async function modelesSequence(S, ctx, choisis) {
         { t: 'table', titre: 'Séances de la séquence', colonnes: [{ titre: 'N°', part: 5, gras: true }, { titre: 'Séance', part: 22, gras: true }, { titre: 'Durée', part: 7 },
           { titre: 'Objectif intermédiaire', part: 34 }, { titre: 'Compétences', part: 14 }, { titre: 'Savoirs', part: 18 }],
         lignes: seances.map((y) => [`${sq.numero}.${y.numero}`, y.titre, heures(y.duree == null ? null : Number(y.duree)), y.objectif_inter, (y.competences || []).join(' '), (y.savoirs || []).join(' ')]) },
-        R('Modalités d’évaluation', FORMATIVE_SEQ), R('Ressources et supports', p.ressources), R('Bilan de la séquence', p.bilan)] });
+        R('Modalités d’évaluation', FORMATIVE_SEQ + '\n' + SOMMATIVE), R('Ressources et supports', p.ressources), R('Bilan de la séquence', p.bilan)] });
     } else if (k === 'sommatif') {
       out.push({ fichier: `${num(1)}_Fiche_contrat_sommatif_sequence_${sq.numero}.pdf`, titre: `Fiche contrat sommatif · séquence ${sq.numero}`, pied,
         blocs: await contrat('sommatif', sq.id, `Séquence ${sq.numero} · ${sq.intitule || ''}`, (g) => `${g} · ${ref.comp[g]?.libelle || ''}`) });
