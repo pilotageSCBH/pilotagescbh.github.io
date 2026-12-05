@@ -183,10 +183,14 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
     const maj = (col) => (v) => db.enregistrer('fiches_sequence', [{ sequence_id: sq.id, [col]: v }], 'sequence_id');
     const taches = [...new Set(seances.flatMap((x) => (x.objectifs_ops.match(/\[(A\d+-T\d+)\]/g) || []).map((t) => t.slice(1, -1))))];
     const sugg = taches.map((t) => `${t} – ${ref.taches.find((x) => x.code === t)?.libelle || ''}`).join('\n');
+    // modalités d'évaluation proposées : une évaluation formative de 20 min à la fin de chaque séance
+    const suggModalites = ['Évaluations formatives : à la fin de chaque séance (20 minutes), sur les critères de la fiche contrat formative de la séance.',
+      ...seances.map((x) => `- Séance ${numSeance(sq, x)}${x.titre ? ' · ' + x.titre : ''} : évaluation formative en fin de séance (20 min)`),
+      'Évaluation sommative : en fin de séquence, sur les critères de la fiche contrat sommative.'].join('\n');
     const RUB = [['activites', 'Activités et tâches', 'Activités et tâches professionnelles du référentiel visées (codes et libellés, une par ligne)'],
       ['situation', 'Situation professionnelle', 'Situation professionnelle / support de la séquence (contexte d’entreprise ou de chantier réaliste)'],
       ['prerequis', 'Prérequis', 'Prérequis nécessaires (savoirs et savoir-faire, une ligne par prérequis)'],
-      ['modalites', 'Modalités d’évaluation', 'Modalités d’évaluation (formatives et sommatives, forme, moment, critères principaux)'],
+      ['modalites', 'Modalités d’évaluation', 'Modalités d’évaluation (formatives et sommatives, forme, moment, critères principaux) ; règle à respecter : l’évaluation formative de chaque séance se fait à la fin de la séance et dure 20 minutes'],
       ['ressources', 'Ressources', 'Ressources et supports (documents, logiciels, matériel, normes, DTU, sites de référence)']];
     const ia = modif ? boutonIA(() => ({
       titre: `Fiche de préparation · séquence ${sq.numero}`,
@@ -223,7 +227,9 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
           h('tbody', {}, seances.map((x) => h('tr', {}, h('td', { class: 'num' }, `${numSeance(sq, x)}`), h('td', { class: 'fort' }, x.titre),
             h('td', { class: 'centre' }, heures(x.duree == null ? null : Number(x.duree))), h('td', {}, x.objectif_inter),
             h('td', { class: 'petit' }, (x.competences || []).join(' ')), h('td', { class: 'petit' }, (x.savoirs || []).join(' '))))))),
-      zoneTexte('Modalités d’évaluation', ficheSeq.modalites, maj('modalites')),
+      zoneTexte('Modalités d’évaluation', ficheSeq.modalites, maj('modalites'), 'Évaluations formatives : à la fin de chaque séance (20 minutes)…'),
+      modif && !ficheSeq.modalites ? h('button', { class: 'lien petit', onclick: async () => {
+        try { await maj('modalites')(suggModalites); ficheSeq.modalites = suggModalites; preparation(); } catch (x) { erreur(x); } } }, '＋ proposer : évaluation formative de 20 min à la fin de chaque séance') : null,
       zoneTexte('Ressources et supports', ficheSeq.ressources, maj('ressources')),
       zoneTexte('Bilan de la séquence', ficheSeq.bilan, maj('bilan'), 'Après la séquence : ce qui a fonctionné, à améliorer…')));
     ajusterTout(fiche);
