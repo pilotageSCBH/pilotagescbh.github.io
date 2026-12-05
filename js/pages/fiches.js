@@ -11,6 +11,7 @@ import { boutonIA, champs, aEcrire, resume } from '../ia.js';
 import { voitDoc, nonPartage, boutonPartageDoc } from '../partageDocs.js';
 import { chargerEntete, infosModifiables } from '../entetes.js';
 import { texteModalites } from '../majFiches.js';
+import { lundi } from '../pilotage.js';
 
 // anciens intitulés proposés par défaut : retirés (les phases se rédigent entièrement)
 const PHASES_ANCIENNES = ['Lancement (contexte, objectifs)', 'Découverte / recherche', 'Structuration (synthèse)', 'Application / entraînement', 'Évaluation et bilan'];
@@ -21,6 +22,8 @@ const idPhase = () => 'p' + Math.random().toString(36).slice(2, 9);
 const phaseVide = () => ({ id: idPhase(), phase: '', activite: '', enseignant: '', eleves: '', duree: '', liens: '' });
 // intitulé saisi sans son numéro (« 2. Découverte » → « Découverte ») ; intitulés par défaut d'avant effacés
 // numéro affiché d'une séance (« 2.3 », ou « hors séquence »)
+// codes (compétences ou savoirs) de toutes les séances, sans doublon, dans l'ordre du référentiel
+const unionCodes = (seances, col, liste) => { const o = new Map((liste || []).map((c, i) => [c.code, i])); return [...new Set(seances.flatMap((x) => x[col] || []))].sort((a, b) => (o.get(a) ?? 1e6) - (o.get(b) ?? 1e6) || String(a).localeCompare(String(b))); };
 export const numSeance = (sq, x) => (sq.hors ? 'hors séquence' : `${sq.numero}.${x.numero}`);
 const sansNumero = (t) => { const v = String(t || '').replace(/^\s*\d+\s*[.)-]?\s*/, ''); return PHASES_ANCIENNES.includes(v.trim()) ? '' : v; };
 
@@ -74,7 +77,7 @@ export async function pageFiches(zone, arg, ctx) {
   // fiches de déroulement commencées (phases ou rubriques remplies) : ✓ / ○ sur les onglets
   const remplie = new Set(libre || !seances.length ? [] : (await db.lire('fiches_seance', `seance_id=in.(${seances.map((x) => x.id).join(',')})`).catch(() => []))
     .filter((f) => (Array.isArray(f.phases) && f.phases.some((p) => p.phase || p.activite || p.enseignant || p.eleves)) || f.evaluation || f.bilan).map((f) => f.seance_id));
-  const prepaRemplie = ['activites', 'modalites', 'ressources'].some((k) => String(ficheSeq[k] || '').trim());
+  const prepaRemplie = ['modalites', 'ressources', 'prerequis'].some((k) => String(ficheSeq[k] || '').trim());
   // contrats formatifs avec au moins un critère rédigé
   const contratRedige = new Set();
   if (!libre && seances.length && groupe === 'contrats') {
@@ -182,18 +185,19 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
   async function preparation() {
     const info = await infosDoc('preparation:' + sq.id);
     const maj = (col) => (v) => db.enregistrer('fiches_sequence', [{ sequence_id: sq.id, [col]: v }], 'sequence_id');
-    const taches = [...new Set(seances.flatMap((x) => (x.objectifs_ops.match(/\[(A\d+-T\d+)\]/g) || []).map((t) => t.slice(1, -1))))];
-    const sugg = taches.map((t) => `${t} – ${ref.taches.find((x) => x.code === t)?.libelle || ''}`).join('\n');
     // modalités d'évaluation proposées : une évaluation formative de 20 min à la fin de chaque séance
     const suggModalites = texteModalites(seances, (x) => numSeance(sq, x));
-    const RUB = [['activites', 'Activités et tâches', 'Activités et tâches professionnelles du référentiel visées (codes et libellés, une par ligne)'],
-      ['prerequis', 'Prérequis', 'Prérequis nécessaires (savoirs et savoir-faire, une ligne par prérequis)'],
+    // rubrique vide : remplie automatiquement (évaluation formative en fin de chaque séance), modifiable ensuite
+    if (modif && seances.length && !String(ficheSeq.modalites || '').trim()) {
+      try { await maj('modalites')(suggModalites); ficheSeq.modalites = suggModalites; } catch { /* lecture seule : rien */ }
+    }
+    const RUB = [      ['prerequis', 'Prérequis', 'Prérequis nécessaires (savoirs et savoir-faire, une ligne par prérequis)'],
       ['modalites', 'Modalités d’évaluation', 'Modalités d’évaluation (formatives et sommatives, forme, moment, critères principaux) ; règle à respecter : l’évaluation formative de chaque séance se fait à la fin de la séance et dure 20 minutes'],
       ['ressources', 'Ressources', 'Ressources et supports (documents, logiciels, matériel, normes, DTU, sites de référence)']];
     const ia = modif ? boutonIA(() => ({
       titre: `Fiche de préparation · séquence ${sq.numero}`,
       demande: async () => `DOCUMENT À REMPLIR : la fiche de préparation de la séquence ${sq.numero}.\n${contexteSequence()}\n\nContenu actuel de la fiche :\n${RUB.map(([k, n]) => `${n} : ${ficheSeq[k] ? ficheSeq[k].replace(/\n/g, ' / ') : '(vide)'}`).join('\n')}\n\n`
-        + `TÂCHE : rédige les rubriques de la fiche de préparation de cette séquence :\n${RUB.map(([, n, d]) => `- ${n} : ${d}`).join('\n')}\n\nTÂCHES PROFESSIONNELLES DU RÉFÉRENTIEL :\n${ref.taches.map((t) => `${t.code} : ${t.libelle}`).join('\n')}`,
+        + `TÂCHE : rédige les rubriques de la fiche de préparation de cette séquence :\n${RUB.map(([, n, d]) => `- ${n} : ${d}`).join('\n')}`,
       format: `=== FICHE ===\n${RUB.map(([, n]) => `${n} :\n…`).join('\n')}\n=== FIN ===`,
       lire: (B) => {
         const f = B.find((x) => x.nom === 'FICHE'); if (!f) return null;
@@ -215,9 +219,10 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
       h('div', { class: 'grille-infos' }, info('Matière', m.nom), info('Enseignant', profs), info('Promotion', promo), info('Effectif', effectif),
         info('Volume', volume)),
       h('div', { class: 'rubrique' }, h('h3', {}, 'Objectif principal'), h('p', { class: 'fort' }, sq.objectif || '—')),
-      zoneTexte('Activités et tâches du référentiel visées', ficheSeq.activites, maj('activites'), sugg ? 'Tâches citées dans les séances :\n' + sugg : ''),
-      modif && sugg && !ficheSeq.activites ? h('button', { class: 'lien petit', onclick: async (e) => {
-        try { await maj('activites')(sugg); ficheSeq.activites = sugg; preparation(); } catch (x) { erreur(x); } } }, '＋ reprendre les tâches citées dans les séances') : null,
+      // compétences et savoirs associés visés : ceux des séances (séquençage), détaillés avec leur libellé
+      h('div', { class: 'rubrique' }, h('h3', {}, 'Compétences visées'), codes(unionCodes(seances, 'competences', ref.competences), ref.comp),
+        h('p', { class: 'aide ecran' }, 'Reprises des séances du séquençage : à modifier dans le séquençage.')),
+      h('div', { class: 'rubrique' }, h('h3', {}, 'Savoirs associés'), codes(unionCodes(seances, 'savoirs', ref.savoirs), ref.sav)),
       zoneTexte('Prérequis', ficheSeq.prerequis, maj('prerequis')),
       h('div', { class: 'rubrique' }, h('h3', {}, 'Séances de la séquence'),
         h('table', { class: 'table-fiche auto' }, h('thead', {}, h('tr', {}, ['N°', 'Séance', 'Durée', 'Objectif intermédiaire', 'Compétences', 'Savoirs'].map((t) => h('th', {}, t)))),
@@ -225,8 +230,6 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
             h('td', { class: 'centre' }, heures(x.duree == null ? null : Number(x.duree))), h('td', {}, x.objectif_inter),
             h('td', { class: 'petit' }, (x.competences || []).join(' ')), h('td', { class: 'petit' }, (x.savoirs || []).join(' '))))))),
       zoneTexte('Modalités d’évaluation', ficheSeq.modalites, maj('modalites'), 'Évaluations formatives : à la fin de chaque séance (20 minutes)…'),
-      modif && !ficheSeq.modalites ? h('button', { class: 'lien petit', onclick: async () => {
-        try { await maj('modalites')(suggModalites); ficheSeq.modalites = suggModalites; preparation(); } catch (x) { erreur(x); } } }, '＋ proposer : évaluation formative de 20 min à la fin de chaque séance') : null,
       zoneTexte('Ressources et supports', ficheSeq.ressources, maj('ressources')),
       zoneTexte('Bilan de la séquence', ficheSeq.bilan, maj('bilan'), 'Après la séquence : ce qui a fonctionné, à améliorer…')));
     ajusterTout(fiche);
@@ -248,6 +251,18 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
   async function seance(x) {
     const info = await infosDoc('deroulement:' + x.id);
     const f = (await db.lire('fiches_seance', `seance_id=eq.${x.id}`))[0] || {};
+    // date du travail préparatoire déduite de la progression : jour du cours de la matière (script 66, sinon lundi)
+    // dans la 1re semaine où la séance est placée ; null si la séance n'est pas placée
+    x._autoAvant = null;
+    try {
+      // cases de la matière (90 semaines au plus), filtrées ici : la séance peut être en 1re, 2e, 3e ou 4e position
+      const cs = (await db.lire('progression_cases', `promotion_id=eq.${ctx.promo.id}&matiere_id=eq.${m.id}&order=semaine`))
+        .filter((c) => [c.seance_id, c.seance2_id, c.seance3_id, c.seance4_id].includes(x.id));
+      if (cs.length) {
+        const d = lundi(ctx.promo.annee_debut, cs[0].semaine); d.setDate(d.getDate() + ((Number(m.jour_cours) || 1) - 1));
+        x._autoAvant = { date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, jourConnu: !!m.jour_cours };
+      }
+    } catch { /* progression illisible : pas de date automatique */ }
     const maj = (col) => (v) => db.enregistrer('fiches_seance', [{ seance_id: x.id, [col]: v }], 'seance_id');
     const sansId = Array.isArray(f.phases) && f.phases.some((p) => !p.id);
     let phases = Array.isArray(f.phases) && f.phases.length ? f.phases.map((p) => ({ ...phaseVide(), ...p, phase: sansNumero(p.phase), id: p.id || idPhase() }))
@@ -540,6 +555,19 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
   }
 
   // cadre « travail à la maison » de la fiche de déroulement (optionnel) : avant le tableau (classe inversée) ou après (devoirs)
+  // « À faire pour le » : travail préparatoire daté automatiquement d'après la progression, modifiable à la main
+  function champEcheance(x, cle, o, enreg, redessiner) {
+    const auto = cle === 'avant' ? x._autoAvant : null;
+    const lib = h('span', { class: 'lib' }, CHAMPS_MAISON[cle].echeance);
+    if (!auto) return h('div', { class: 'info' }, lib, champ(o.echeance || '', enreg('echeance'), { type: 'date', lecture: !modif }));
+    const perso = !!o.echeance && o.echeance !== auto.date;
+    const el = champ(perso ? o.echeance : auto.date, async (v) => { await enreg('echeance')(!v || v === auto.date ? '' : v); redessiner(); }, { type: 'date', lecture: !modif });
+    const note = perso
+      ? h('small', { class: 'note-echeance' }, 'modifiée à la main ', modif ? h('button', { class: 'icone petit ecran', type: 'button', title: `Revenir à la date de la progression (${new Date(auto.date + 'T12:00').toLocaleDateString('fr-FR')})`,
+        onclick: async () => { try { await enreg('echeance')(''); redessiner(); } catch (e) { erreur(e); } } }, '↺') : null)
+      : h('small', { class: 'note-echeance ecran' }, auto.jourConnu ? 'd’après la progression' : 'd’après la progression (lundi : réglez le jour du cours de la matière dans la progression, bouton ⏱)');
+    return h('div', { class: 'info' + (perso ? ' info-perso' : '') }, lib, h('span', { class: 'val val-champ' }, el, note));
+  }
   function cadreMaison(x, f, cle) {
     const C = CHAMPS_MAISON[cle];
     const zoneC = h('div', { class: 'zone-maison ' + cle });
@@ -562,7 +590,7 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
             try { await db.enregistrer('fiches_seance', [{ seance_id: x.id, [C.col]: null }], 'seance_id'); f[C.col] = null; dessinerC(); } catch (e) { erreur(e); }
           } }, '✖ retirer') : null),
         h('div', { class: 'grille-infos' },
-          h('div', { class: 'info' }, h('span', { class: 'lib' }, C.echeance), champ(o.echeance || '', enreg('echeance'), { type: 'date', lecture: !modif })),
+          champEcheance(x, cle, o, enreg, dessinerC),
           h('div', { class: 'info' }, h('span', { class: 'lib' }, 'Durée estimée'), champ(o.duree || '', enreg('duree'), { lecture: !modif, placeholder: modif ? 'ex. 45 min' : '' }))),
         h('div', { class: 'deux' }, C.rubriques.map(([k, lib, aide]) => {
           if (k !== 'ressources') return zoneTexte(lib, o[k], enreg(k), aide);
@@ -744,7 +772,7 @@ export async function modelesSequence(S, ctx, choisis) {
       out.push({ fichier: `${num(0)}_Fiche_de_preparation_sequence_${sq.numero}.pdf`, titre: `Fiche de préparation · séquence ${sq.numero}`, pied, blocs: [
         { t: 'titre', texte: 'FICHE DE PRÉPARATION DE SÉQUENCE', sous: `Séquence ${sq.numero} · ${sq.intitule || ''}`, couleur: m.couleur },
         { t: 'infos', paires: [['Matière', m.nom], ['Enseignant', profs], ['Promotion', promo], ['Effectif', effectif], ['Volume', volume]] },
-        R('Objectif principal', sq.objectif, { gras: true, gris: true }), R('Activités et tâches du référentiel visées', p.activites), R('Prérequis', p.prerequis),
+        R('Objectif principal', sq.objectif, { gras: true, gris: true }), R('Compétences visées', codes(unionCodes(seances, 'competences', ref.competences), ref.comp), { gris: true }), R('Savoirs associés', codes(unionCodes(seances, 'savoirs', ref.savoirs), ref.sav), { gris: true }), R('Prérequis', p.prerequis),
         { t: 'table', titre: 'Séances de la séquence', colonnes: [{ titre: 'N°', part: 5, gras: true }, { titre: 'Séance', part: 22, gras: true }, { titre: 'Durée', part: 7 },
           { titre: 'Objectif intermédiaire', part: 34 }, { titre: 'Compétences', part: 14 }, { titre: 'Savoirs', part: 18 }],
         lignes: seances.map((y) => [`${sq.numero}.${y.numero}`, y.titre, heures(y.duree == null ? null : Number(y.duree)), y.objectif_inter, (y.competences || []).join(' '), (y.savoirs || []).join(' ')]) },

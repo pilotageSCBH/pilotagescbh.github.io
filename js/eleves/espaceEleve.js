@@ -282,6 +282,9 @@ function echeanceDe(x, cle, o) {
   const ws = semainesSeance(x.id); if (!ws.length) return null;
   const w = cle === 'avant' ? ws[0] : ws[ws.length - 1] + 1;
   const d = lundi(D.P.annee_debut, w), f = new Date(d); f.setDate(f.getDate() + 6);
+  // travail préparatoire : pour le jour du cours de la matière (script 66), date exacte
+  const j = Number(x.mat?.jour_cours);
+  if (cle === 'avant' && j >= 1 && j <= 6) { d.setDate(d.getDate() + j - 1); return { date: isoJour(d), fin: isoJour(d), exacte: true, w }; }
   return { date: isoJour(d), fin: isoJour(f), exacte: false, w };
 }
 const libEcheance = (cle, e) => (e.exacte ? null : cle === 'avant'

@@ -5,6 +5,7 @@ import { db } from '../api.js';
 import { boutonAnnuler, TABLES as TABLES_ANNULER } from '../annuler.js';
 import { h, vider, toast, erreur, fenetre, confirmer, imprimer, dateFr, heures } from '../ui.js';
 import { ouvrirCahier } from '../cahier.js';
+const JOURS_COURS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];   // jour du cours d'une matière (script 66)
 
 const SEM_AN = 45;
 const VACANCES = ['Vacances', 'Epreuves', 'Stage'];
@@ -348,7 +349,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
           eleve ? null : h('div', { class: 'compte' }, `${toutes.filter((x) => placees.has(x.id)).length} / ${toutes.length} séances placées`),
           eleve || !avecDurees || !('duree_creneau' in m) ? null : h('button', { class: 'creneau-defaut', type: 'button', disabled: !ctx.peutMatiere(m.id),
             title: ctx.peutMatiere(m.id) ? 'Durée du créneau par défaut de la matière (modifiable ensuite semaine par semaine)' : 'Durée du créneau par défaut (réglée par les enseignants de la matière)',
-            onclick: () => reglerCreneau(m) }, '⏱ ' + (m.duree_creneau ? heures(m.duree_creneau) + ' / sem.' : 'créneau ?')));
+            onclick: () => reglerCreneau(m) }, '⏱ ' + (m.duree_creneau ? heures(m.duree_creneau) + ' / sem.' : 'créneau ?') + (m.jour_cours ? ' · ' + JOURS_COURS[m.jour_cours - 1] : '')));
       }));
 
     const corps = [];
@@ -743,12 +744,21 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
   const creneauDe = (m, c) => Number(c?.duree_creneau) || Number(m.duree_creneau) || null;
   async function reglerCreneau(m) {
     const sel = h('select', { class: 'champ' }, h('option', { value: '' }, '— non précisée —'), HEURES.map((v) => h('option', { value: v, selected: Number(m.duree_creneau) === v }, heures(v))));
-    const ok = await fenetre(`${m.nom} · durée du créneau`, h('div', { class: 'formulaire' },
+    // jour du cours (script 66) : date automatique du travail préparatoire dans les fiches de déroulement
+    const avecJour = 'jour_cours' in m;
+    const jour = h('select', { class: 'champ' }, h('option', { value: '' }, '— non précisé —'), JOURS_COURS.map((j, i) => h('option', { value: i + 1, selected: Number(m.jour_cours) === i + 1 }, j)));
+    const ok = await fenetre(`${m.nom} · créneau`, h('div', { class: 'formulaire' },
       h('p', { class: 'aide large' }, 'Durée par défaut du créneau de la matière, chaque semaine. Elle se change au besoin pour une semaine (cliquez la case).'),
-      h('label', { class: 'large' }, 'Durée par défaut', sel)), [{ texte: 'Annuler', valeur: false }, { texte: 'Enregistrer', classe: 'principal', valeur: true }]);
+      h('label', { class: 'large' }, 'Durée par défaut', sel),
+      avecJour ? h('label', { class: 'large' }, 'Jour du cours', jour) : null,
+      avecJour ? h('p', { class: 'aide large' }, 'Le travail préparatoire d’une séance est alors à faire pour ce jour-là, dans la semaine où la séance est placée (date modifiable dans la fiche de déroulement).') : null),
+      [{ texte: 'Annuler', valeur: false }, { texte: 'Enregistrer', classe: 'principal', valeur: true }]);
     if (!ok) return;
-    try { await db.rpc('regler_creneau', { m: m.id, h: sel.value ? Number(sel.value) : null }); m.duree_creneau = sel.value ? Number(sel.value) : null; toast('Durée de créneau enregistrée'); dessiner(); }
-    catch (e) { erreur(e); }
+    try {
+      await db.rpc('regler_creneau', { m: m.id, h: sel.value ? Number(sel.value) : null }); m.duree_creneau = sel.value ? Number(sel.value) : null;
+      if (avecJour && (Number(jour.value) || null) !== (Number(m.jour_cours) || null)) { await db.rpc('regler_jour_cours', { m: m.id, j: jour.value ? Number(jour.value) : null }); m.jour_cours = jour.value ? Number(jour.value) : null; }
+      toast('Créneau enregistré'); dessiner();
+    } catch (e) { erreur(e); }
   }
   const sommeSemaine = (c) => idsCase(c).reduce((t, id) => t + (Number(dureesDe(c)[id]) || 0), 0) + dureeElements(c);
   function etiquetteDuree(c, x) {
