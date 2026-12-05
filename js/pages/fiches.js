@@ -10,7 +10,6 @@ import { bandeauCreation } from './contratsLibres.js';
 import { boutonIA, champs, aEcrire, resume } from '../ia.js';
 import { voitDoc, nonPartage, boutonPartageDoc } from '../partageDocs.js';
 import { chargerEntete, infosModifiables } from '../entetes.js';
-import { texteModalites } from '../majFiches.js';
 import { lundi } from '../pilotage.js';
 
 // anciens intitulés proposés par défaut : retirés (les phases se rédigent entièrement)
@@ -22,6 +21,34 @@ const idPhase = () => 'p' + Math.random().toString(36).slice(2, 9);
 const phaseVide = () => ({ id: idPhase(), phase: '', activite: '', enseignant: '', eleves: '', duree: '', liens: '' });
 // intitulé saisi sans son numéro (« 2. Découverte » → « Découverte ») ; intitulés par défaut d'avant effacés
 // numéro affiché d'une séance (« 2.3 », ou « hors séquence »)
+// date de chaque séance d'après la progression : jour du cours de la matière (script 66, sinon lundi) dans la
+// 1re semaine où la séance est placée. Map id de séance → Date
+async function datesSeances(P, m) {
+  const r = new Map(); if (!P || !m) return r;
+  const cs = await db.lire('progression_cases', `promotion_id=eq.${P.id}&matiere_id=eq.${m.id}&order=semaine`).catch(() => []);
+  for (const c of cs) for (const id of [c.seance_id, c.seance2_id, c.seance3_id, c.seance4_id]) {
+    if (!id || r.has(id)) continue;
+    const d = lundi(P.annee_debut, c.semaine); d.setDate(d.getDate() + ((Number(m.jour_cours) || 1) - 1)); r.set(id, d);
+  }
+  return r;
+}
+// évaluations formatives : le jour de chaque séance, en fin de séance, 20 minutes (une ligne par séance, date de la progression)
+const REGLE_FORMATIVE = 'Évaluations formatives : le jour de chaque séance, en fin de séance (20 minutes), sur les critères de la fiche contrat formative.';
+const lignesFormatives = (seances, num, dates, m) => seances.map((x) => {
+  const d = dates.get(x.id);
+  const quand = !d ? 'date à fixer dans la progression' : m?.jour_cours ? d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) : 'semaine du ' + d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+  return `Séance ${num(x)}${x.titre ? ' · ' + x.titre : ''} : ${quand}, en fin de séance, 20 min`;
+});
+// fiche de déroulement : évaluation formative de la séance (date de la progression)
+const ligneFormativeSeance = (x, dates, m) => {
+  const d = dates.get(x.id);
+  const quand = !d ? 'le jour de la séance' : m?.jour_cours ? 'le jour de la séance (' + d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }) + ')' : 'le jour de la séance (semaine du ' + d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) + ')';
+  return `Évaluation formative : ${quand}, en fin de séance, 20 minutes, sur les critères de la fiche contrat formative de la séance.`;
+};
+// texte saisi des modalités, sans l'ancien texte proposé automatiquement (désormais affiché à part, toujours à jour)
+const nettoyerModalites = (t) => String(t || '').split('\n')
+  .filter((l) => !/^Évaluations formatives : à la fin de chaque séance/.test(l) && !/^- Séance .*: évaluation formative en fin de séance \(20 min\)\s*$/.test(l)).join('\n').trim();
+
 // codes (compétences ou savoirs) de toutes les séances, sans doublon, dans l'ordre du référentiel
 const unionCodes = (seances, col, liste) => { const o = new Map((liste || []).map((c, i) => [c.code, i])); return [...new Set(seances.flatMap((x) => x[col] || []))].sort((a, b) => (o.get(a) ?? 1e6) - (o.get(b) ?? 1e6) || String(a).localeCompare(String(b))); };
 export const numSeance = (sq, x) => (sq.hors ? 'hors séquence' : `${sq.numero}.${x.numero}`);
@@ -186,13 +213,14 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
     const info = await infosDoc('preparation:' + sq.id);
     const maj = (col) => (v) => db.enregistrer('fiches_sequence', [{ sequence_id: sq.id, [col]: v }], 'sequence_id');
     // modalités d'évaluation proposées : une évaluation formative de 20 min à la fin de chaque séance
-    const suggModalites = texteModalites(seances, (x) => numSeance(sq, x));
-    // rubrique vide : remplie automatiquement (évaluation formative en fin de chaque séance), modifiable ensuite
-    if (modif && seances.length && !String(ficheSeq.modalites || '').trim()) {
-      try { await maj('modalites')(suggModalites); ficheSeq.modalites = suggModalites; } catch { /* lecture seule : rien */ }
+    // modalités : évaluations formatives automatiques (séquençage + progression) ; le texte saisi = les autres modalités
+    const datesP = await datesSeances(ctx.promo, m);
+    const autresModalites = nettoyerModalites(ficheSeq.modalites);
+    if (modif && autresModalites !== String(ficheSeq.modalites || '').trim()) {
+      try { await maj('modalites')(autresModalites); ficheSeq.modalites = autresModalites; } catch { /* lecture seule */ }
     }
     const RUB = [      ['prerequis', 'Prérequis', 'Prérequis nécessaires (savoirs et savoir-faire, une ligne par prérequis)'],
-      ['modalites', 'Modalités d’évaluation', 'Modalités d’évaluation (formatives et sommatives, forme, moment, critères principaux) ; règle à respecter : l’évaluation formative de chaque séance se fait à la fin de la séance et dure 20 minutes'],
+      ['modalites', 'Modalités d’évaluation', 'Autres modalités d’évaluation : évaluation sommative (forme, moment, critères principaux)… Les évaluations formatives sont déjà fixées : le jour de chaque séance, en fin de séance, 20 minutes (ne pas les répéter)'],
       ['ressources', 'Ressources', 'Ressources et supports (documents, logiciels, matériel, normes, DTU, sites de référence)']];
     const ia = modif ? boutonIA(() => ({
       titre: `Fiche de préparation · séquence ${sq.numero}`,
@@ -229,7 +257,11 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
           h('tbody', {}, seances.map((x) => h('tr', {}, h('td', { class: 'num' }, `${numSeance(sq, x)}`), h('td', { class: 'fort' }, x.titre),
             h('td', { class: 'centre' }, heures(x.duree == null ? null : Number(x.duree))), h('td', {}, x.objectif_inter),
             h('td', { class: 'petit' }, (x.competences || []).join(' ')), h('td', { class: 'petit' }, (x.savoirs || []).join(' '))))))),
-      zoneTexte('Modalités d’évaluation', ficheSeq.modalites, maj('modalites'), 'Évaluations formatives : à la fin de chaque séance (20 minutes)…'),
+      h('div', { class: 'rubrique' }, h('h3', {}, 'Modalités d’évaluation'),
+        h('p', { class: 'fort' }, REGLE_FORMATIVE),
+        seances.length ? h('ul', { class: 'liste-formatives auto-seq' }, lignesFormatives(seances, (x) => numSeance(sq, x), datesP, m).map((l) => h('li', {}, l))) : null,
+        h('p', { class: 'aide ecran' }, 'Dates reprises de la progression (jour du cours de la matière : bouton ⏱ de la progression).'),
+        champ(ficheSeq.modalites || '', maj('modalites'), { multi: true, lecture: !modif, placeholder: modif ? 'Autres modalités : évaluation sommative en fin de séquence (forme, durée, critères)…' : '' })),
       zoneTexte('Ressources et supports', ficheSeq.ressources, maj('ressources')),
       zoneTexte('Bilan de la séquence', ficheSeq.bilan, maj('bilan'), 'Après la séquence : ce qui a fonctionné, à améliorer…')));
     ajusterTout(fiche);
@@ -254,6 +286,7 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
     // date du travail préparatoire déduite de la progression : jour du cours de la matière (script 66, sinon lundi)
     // dans la 1re semaine où la séance est placée ; null si la séance n'est pas placée
     x._autoAvant = null;
+    const datesFormative = await datesSeances(ctx.promo, m);
     try {
       // cases de la matière (90 semaines au plus), filtrées ici : la séance peut être en 1re, 2e, 3e ou 4e position
       const cs = (await db.lire('progression_cases', `promotion_id=eq.${ctx.promo.id}&matiere_id=eq.${m.id}&order=semaine`))
@@ -393,7 +426,7 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
     const partage = 'ressources' in x && modifSeance;
     const valeurF = (k) => (k === 'materiel' && 'ressources' in x ? x.ressources : f[k]);
     const CHAMPS_F = [['salle', 'Salle', 'salle ou atelier'], ['materiel', 'Matériel et ressources', 'matériel, documents, logiciels'],
-      ['evaluation', 'Évaluation', 'comment les acquis sont vérifiés pendant ou en fin de séance'], ['differenciation', 'Différenciation', 'adaptations scolaires / apprentis, aides, approfondissements']];
+      ['evaluation', 'Évaluation', 'autres vérifications des acquis pendant la séance ; l’évaluation formative est déjà fixée : en fin de séance, 20 minutes, sur la fiche contrat formative (ne pas la répéter ; prévoir la dernière phase du déroulement pour elle)'], ['differenciation', 'Différenciation', 'adaptations scolaires / apprentis, aides, approfondissements']];
     const phasesVides = () => phases.every((p) => !(p.phase || p.activite || p.enseignant || p.eleves || p.duree));
     const ia = modif ? boutonIA(() => ({
       titre: `Fiche de déroulement · séance ${numSeance(sq, x)}`,
@@ -479,7 +512,8 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
             phasesVides() ? h('button', { class: 'btn petit', title: 'Copier ici les phases d’une autre séance (de cette promotion ou d’une précédente)', onclick: reprendreDeroulement }, '⧉ Reprendre le déroulement de…') : null,
             h('span', { class: 'aide' }, 'ou « ＋ insérer une phase ici » entre deux phases.')) : null),
         cadreMaison(x, f, 'apres'),
-        zoneTexte('Évaluation', f.evaluation, maj('evaluation')),
+        h('div', { class: 'rubrique' }, h('h3', {}, 'Évaluation'), h('p', { class: 'fort' }, ligneFormativeSeance(x, datesFormative, m)),
+          champ(f.evaluation || '', maj('evaluation'), { multi: true, lecture: !modif, placeholder: modif ? 'Autres vérifications des acquis pendant la séance…' : '' })),
         zoneTexte('Différenciation scolaires / apprentis', f.differenciation, maj('differenciation')),
         zoneTexte('Bilan de séance / remédiation', f.bilan, maj('bilan'), 'Après la séance…')),
       h('p', { class: 'aide ecran' }, libre ? 'La fiche contrat formatif de cette séance est dans l’onglet « Fiche contrat formatif ».' : 'La fiche contrat formatif de cette séance est dans l’onglet « Fiches contrats ».'));
@@ -726,6 +760,7 @@ export async function contexteSequence(sq, ctx) {
 export async function modelesSequence(S, ctx, choisis) {
   const { sq, m, ref, seances, actifs, effectif, profs, promo, volume } = S;
   const d = await exportSequence(sq);
+  const datesExport = await datesSeances(ctx.promotions.find((p) => p.id === sq.promotion_id) || ctx.promo, m);
   const elevesL = actifs.slice().sort((a, b) => a.nom.localeCompare(b.nom, 'fr') || a.prenom.localeCompare(b.prenom, 'fr'));
   const dt = (v) => (v ? new Date(v + 'T12:00').toLocaleDateString('fr-FR') : '');
   const codes = (l, idx) => (l || []).map((c) => `${c}  ${idx[c]?.libelle || ''}`).join('\n');
@@ -776,7 +811,7 @@ export async function modelesSequence(S, ctx, choisis) {
         { t: 'table', titre: 'Séances de la séquence', colonnes: [{ titre: 'N°', part: 5, gras: true }, { titre: 'Séance', part: 22, gras: true }, { titre: 'Durée', part: 7 },
           { titre: 'Objectif intermédiaire', part: 34 }, { titre: 'Compétences', part: 14 }, { titre: 'Savoirs', part: 18 }],
         lignes: seances.map((y) => [`${sq.numero}.${y.numero}`, y.titre, heures(y.duree == null ? null : Number(y.duree)), y.objectif_inter, (y.competences || []).join(' '), (y.savoirs || []).join(' ')]) },
-        R('Modalités d’évaluation', p.modalites), R('Ressources et supports', p.ressources), R('Bilan de la séquence', p.bilan)] });
+        R('Modalités d’évaluation', [REGLE_FORMATIVE, ...lignesFormatives(seances, (y) => `${sq.numero}.${y.numero}`, datesExport, m).map((l) => '- ' + l), nettoyerModalites(p.modalites)].filter(Boolean).join('\n')), R('Ressources et supports', p.ressources), R('Bilan de la séquence', p.bilan)] });
     } else if (k === 'sommatif') {
       out.push({ fichier: `${num(1)}_Fiche_contrat_sommatif_sequence_${sq.numero}.pdf`, titre: `Fiche contrat sommatif · séquence ${sq.numero}`, pied,
         blocs: await contrat('sommatif', sq.id, `Séquence ${sq.numero} · ${sq.intitule || ''}`, (g) => `${g} · ${ref.comp[g]?.libelle || ''}`) });
@@ -800,7 +835,7 @@ export async function modelesSequence(S, ctx, choisis) {
           [[p.activite, liensLibelles(p.liens).length ? 'Liens : voir les QR codes de la phase ' + (i + 1) : ''].filter(Boolean).join('\n\n'), p.enseignant, p.eleves]]) },
         ...(f.phases || []).flatMap((p, i) => { const l = liensLibelles(p.liens); return l.length ? [{ t: 'texte', gras: true, texte: `Phase ${i + 1}${p.phase ? ' · ' + p.phase : ''} : liens et QR codes` }, { t: 'qr', liens: l }] : []; }),
         maison(f.maison_apres, 'apres'),
-        R('Évaluation', f.evaluation), R('Différenciation scolaires / apprentis', f.differenciation), R('Bilan de séance / remédiation', f.bilan)].filter(Boolean) });
+        R('Évaluation', [ligneFormativeSeance(x, datesExport, m), f.evaluation].filter((t) => t && String(t).trim()).join('\n')), R('Différenciation scolaires / apprentis', f.differenciation), R('Bilan de séance / remédiation', f.bilan)].filter(Boolean) });
     } else if (k.startsWith('formatif-')) {
       out.push({ fichier: `${sq.hors ? 'Hors_sequence' : 'S' + sq.numero + '.' + x.numero}_b_Fiche_contrat_formatif.pdf`, titre: `Fiche contrat formatif · séance ${numSeance(sq, x)}`, pied,
         blocs: await contrat('formatif', x.id, `Séance ${numSeance(sq, x)} · ${x.titre || ''}`, (g) => g) });
