@@ -246,7 +246,11 @@ export async function pageSequencage(zone, id, ctx) {
     const dessinerC = () => vider(td,
       liste().length ? h('div', { class: 'cours-lies' }, liste().map((c) => h('div', { class: 'ligne-cours-lie' + (esp === 'cours' && autresSeancesCours(x, c.id).length ? ' doublon' : ''), title: esp === 'cours' && autresSeancesCours(x, c.id).length ? `⚠ Ce cours est aussi mobilisé en ${autresSeancesCours(x, c.id).join(', ')} (un cours = une séance)` : '' },
         h('a', { class: 'cours-lie', href: baseEspace(c.espace) + '/l-' + c.id, title: (c.savoirs || []).length ? 'Savoirs associés : ' + c.savoirs.join(', ') : 'Ouvrir la fiche du document' }, iconeDoc({ type: 'cours', genre: c.genre }) + ' ', c.titre || 'Document sans titre'),
-        /^https?:\/\//i.test(c.lien || '') ? h('a', { class: 'lien-externe', href: c.lien, target: '_blank', rel: 'noopener', title: 'Ouvrir le cours en ligne : ' + c.lien }, '🔗') : null))) : null,
+        /^https?:\/\//i.test(c.lien || '') ? h('a', { class: 'lien-externe', href: c.lien, target: '_blank', rel: 'noopener', title: 'Ouvrir le cours en ligne : ' + c.lien }, '🔗') : null,
+        modif ? h('button', { class: 'icone petit retirer-ressource', type: 'button', title: esp === 'divers' ? 'Retirer cette ressource de la séance' : 'Retirer ce cours de la séance', onclick: async () => {
+          const apres2 = (x.cours_lies || []).filter((d) => !(d.id === c.id && (d.espace === 'divers') === (esp === 'divers')));
+          try { await db.modifier('seances', x.id, { cours_lies: apres2 }); x.cours_lies = apres2; toast(esp === 'divers' ? 'Ressource retirée' : 'Cours retiré'); dessinerC(); apres(); ajusterTout(td); } catch (e) { erreur(e); }
+        } }, '✖') : null))) : null,
       esp === 'divers' && !('ressources' in x) ? null : champ(x[col] || '', async (v) => { await maj(col)(v); x[col] = v; }, { multi: true, lecture: !modif, max: esp === 'divers' ? 4000 : 0,
         placeholder: modif ? (esp === 'divers' ? (liste().length ? 'autres ressources…' : 'ressources…') : (liste().length ? 'autres cours…' : 'cours mobilisés…')) : '' }),
       modif ? h('button', { class: 'lien petit', onclick: () => choisirCours(x, () => { dessinerC(); apres(); ajusterTout(td); }, esp) },

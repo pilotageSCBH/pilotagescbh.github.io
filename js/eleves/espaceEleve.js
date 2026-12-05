@@ -42,7 +42,7 @@ import { blocInstallation } from '../appli.js';
 let D = null, charge = 0;            // données de l'élève (gardées 2 minutes)
 const sansAccent = (t) => String(t ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
 const dateFr = (d) => (d ? new Date(d + (String(d).length === 10 ? 'T12:00:00' : '')).toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }) : '');
-const heures = (n) => { const v = Number(n) || 0; if (!v) return ''; const hh = Math.floor(v), mm = Math.round((v - hh) * 60); return mm ? `${hh} h ${String(mm).padStart(2, '0')}` : `${hh} h`; };
+const heures = (n) => { const v = Number(n) || 0; if (!v) return ''; const t = Math.round(v * 60), hh = Math.floor(t / 60), mm = t % 60; return !hh ? `${mm} min` : mm ? `${hh} h ${String(mm).padStart(2, '0')}` : `${hh} h`; };
 const virgule = (n, d = 1) => (n === null || n === undefined || !isFinite(n) ? '—' : String(Math.round(n * 10 ** d) / 10 ** d).replace('.', ','));
 const NIV = { A: ['Acquis', 'niv-a'], EVA: ['En voie d’acquisition', 'niv-eva'], NA: ['Non acquis', 'niv-na'], NE: ['Non évaluée', 'niv-ne'] };
 const niveau = (n) => (n === null || n === undefined ? 'NE' : n < 2 ? 'NA' : n < 4 ? 'EVA' : 'A');
@@ -55,7 +55,9 @@ async function donnees(force = false) {
   r.seances = (r.seances || []).map((x) => ({ ...x, ...(det.get(x.id) || {}) }));
   const mats = new Map((r.matieres || []).map((m) => [m.id, m]));
   const seqs = new Map((r.sequences || []).map((s) => [s.id, s]));
-  const seances = new Map((r.seances || []).map((x) => [x.id, { ...x, seq: seqs.get(x.sequence_id), mat: mats.get(seqs.get(x.sequence_id)?.matiere_id) }]));
+  // séances hors séquence (script 63) : pseudo-séquence « HS »
+  const seqDe = (x) => seqs.get(x.sequence_id) || (x.sequence_id == null ? { id: 'h-' + x.id, numero: 'HS', intitule: 'Hors séquence', matiere_id: x.matiere_id, hors: true } : undefined);
+  const seances = new Map((r.seances || []).map((x) => [x.id, { ...x, seq: seqDe(x), mat: mats.get(seqDe(x)?.matiere_id) }]));
   // « Ma semaine » ne montre que les séances passées, celles de la semaine et la prochaine de chaque matière : les suivantes
   // sont marquées « futur » (toujours visibles dans « Ma formation » et le calendrier, sans leur travail à la maison)
   const P0 = (r.promotions || [])[0];

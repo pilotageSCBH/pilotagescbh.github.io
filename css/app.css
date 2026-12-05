@@ -2671,3 +2671,5 @@ td.note.calculee { background: #F2F6F5; }
 td.note.calculee .note-sel { font-style: italic; }
 @media print { tr.ajout-sous { display: none; } }
 .texte-ref { padding: 6px 8px; font-size: 13px; line-height: 1.35; color: var(--fonce, #1d2b29); }
+.ligne-cours-lie .retirer-ressource { margin-left: 4px; opacity: .45; padding: 0 4px; font-size: 11px; }
+.ligne-cours-lie:hover .retirer-ressource { opacity: 1; color: #A43327; }

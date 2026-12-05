@@ -462,7 +462,13 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
     const docs = () => (x.cours_lies || []).filter((c) => c.espace === 'divers');
     const dessinerR = () => vider(zone, h('h3', {}, 'Matériel et ressources'),
       docs().length ? h('div', { class: 'cours-lies docs-ressources' }, docs().map((c) => h('div', { class: 'ligne-cours-lie' },
-        h('a', { class: 'cours-lie', href: '#/divers/l-' + c.id, title: 'Ouvrir la fiche du document' }, '📄 ' + c.titre)))) : null,
+        h('a', { class: 'cours-lie', href: '#/divers/l-' + c.id, title: 'Ouvrir la fiche du document' }, '📄 ' + c.titre),
+        modifSeance ? h('button', { class: 'icone petit ecran retirer-ressource', type: 'button', title: 'Retirer cette ressource de la séance (le document reste dans « Mes ressources »)',
+          onclick: async () => {
+            const avant = x.cours_lies || [], apres = avant.filter((d) => !(d.espace === 'divers' && d.id === c.id));
+            try { await db.modifier('seances', x.id, { cours_lies: apres }); x.cours_lies = apres; toast('Ressource retirée de la séance'); dessinerR(); ajusterTout(zone); }
+            catch (e) { erreur(e); }
+          } }, '✖') : null))) : null,
       champ(x.ressources || '', async (v) => { await db.modifier('seances', x.id, { ressources: v }); x.ressources = v; },
         { multi: true, lecture: !modifSeance, placeholder: modifSeance ? 'matériel, documents, vidéos, liens, logiciels…' : '' }),
       f.materiel ? h('p', { class: 'pre' }, f.materiel) : null,

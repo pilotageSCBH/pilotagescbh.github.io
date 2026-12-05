@@ -154,7 +154,7 @@ export const heures = (n) => {
   if (n == null || n === '' || !Number.isFinite(Number(n))) return '';
   const v = Number(n); if (Number.isInteger(v)) return v + ' h';
   const t = Math.round(v * 60), hh = Math.floor(t / 60), mm = t % 60;
-  return mm ? `${hh} h ${String(mm).padStart(2, '0')}` : hh + ' h';
+  return !hh ? `${mm} min` : mm ? `${hh} h ${String(mm).padStart(2, '0')}` : hh + ' h';
 };
 export const dateFr = (d) => (d ? new Date(d + 'T12:00:00').toLocaleDateString('fr-FR') : '');
 

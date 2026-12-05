@@ -27,7 +27,7 @@ export async function pageSemaine(zone, arg, ctx) {
     const dDeb = iso(debut), dFin = iso(fin);
     // séances de la semaine, par matière
     const blocs = mats.flatMap((m) => D.cases.filter((k) => k.matiere_id === m.id && k.semaine === w).map((c) => {
-      const x = c?.seance_id ? D.seances.get(c.seance_id) : null;
+      const x = c?.seance_id ? D.seances.get(c.seance_id) || D.seancesHors?.get(c.seance_id) : null;
       if (!c || (!x && !c.texte && !c.note && !(c.elements || []).length)) return null;
       const prec = x ? D.cases.find((k) => k.matiere_id === m.id && k.seance_id === x.id && k.semaine < w) : null;
       return { m, c, x, suite: !!prec };

@@ -77,7 +77,11 @@ async function lireSuivi(ctx) {
   const criteres = contrats.length ? await db.lire('criteres', `contrat_id=in.(${contrats.map((c) => c.id).join(',')})&actif=is.true&select=id,contrat_id,groupe`) : [];
   const seqs = new Map(sequences.map((s) => [s.id, s]));
   const seances = new Map(seancesL.map((x) => [x.id, { ...x, seq: seqs.get(x.sequence_id), mat: ctx.matieres.find((m) => m.id === seqs.get(x.sequence_id)?.matiere_id) }]));
+  // séances hors séquence placées dans la progression (« Ma semaine ») ; à part, pour ne pas compter dans le séquençage
+  const libres = await db.lire('seances', `promotion_id=eq.${P.id}&sequence_id=is.null`).catch(() => []);
+  const seancesHors = new Map(libres.map((x) => [x.id, { ...x, seq: { id: 'h-' + x.id, numero: 'HS', intitule: 'Hors séquence', matiere_id: x.matiere_id, hors: true }, mat: ctx.matieres.find((m) => m.id === x.matiere_id) }]));
   return {
+    seancesHors,
     P, Y: P.annee_debut, sequences, seqs, seances, contrats, criteres, evaluations, couverture,
     eleves: eleves.filter((e) => !e.arret),
     semaines: new Map(semainesL.map((s) => [s.semaine, s])), jours: new Map(joursL.map((j) => [j.jour, j.evenement])),

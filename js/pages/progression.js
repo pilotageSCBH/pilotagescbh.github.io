@@ -46,7 +46,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
   const garderDurees = (d, ids) => Object.fromEntries(Object.entries(d).filter(([k]) => ids.includes(Number(k))));
   const avecD = (ligne, d) => (avecDurees ? { ...ligne, durees: d } : ligne);
   const memesDurees = (a, b) => { const k = (o) => Object.keys(o).sort().map((x) => x + ':' + Number(o[x])).join(','); return k(a) === k(b); };
-  const DEMI = Array.from({ length: 16 }, (_, k) => (k + 1) / 2), HEURES = [1, 2, 3, 4, 5, 6, 7, 8];
+  const DEMI = [0.5, 0.916667, ...Array.from({ length: 15 }, (_, k) => (k + 2) / 2)], HEURES = [1, 2, 3, 4, 5, 6, 7, 8];
   // heures déjà placées pour une séance, hors semaine w
   const placeAilleurs = (m, id, w) => [...cases.values()].filter((c) => c.matiere_id === m.id && c.semaine !== w && idsCase(c).includes(id))
     .reduce((t, c) => t + (Number(dureesDe(c)[id]) || 0), 0);
@@ -60,16 +60,17 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
       maxSeances = (d.cases || []).some((x) => 'seance3_id' in x) ? 4 : 2;
       avecElements = (d.cases || []).some((x) => 'elements' in x);
       sequences = new Map((d.sequences || []).map((x) => [x.id, x]));
-      seances = new Map((d.seances || []).filter((x) => sequences.has(x.sequence_id)).map((x) => [x.id, { ...x, seq: sequences.get(x.sequence_id) }]));
+      seances = new Map((d.seances || []).filter((x) => sequences.has(x.sequence_id) || (x.sequence_id == null && x.matiere_id)).map((x) => [x.id, { ...x, seq: sequences.get(x.sequence_id) || seqHors(x) }]));
       return;
     }
     const [s, j, c, sq] = await Promise.all([
       db.lire('progression_semaines', `promotion_id=eq.${P.id}`), db.lire('progression_jours', `promotion_id=eq.${P.id}`),
       db.lire('progression_cases', `promotion_id=eq.${P.id}`), db.lire('sequences', `promotion_id=eq.${P.id}&order=matiere_id,numero`)]);
-    const [se, co] = await Promise.all([
+    const [se, co, , libres] = await Promise.all([
       sq.length ? db.lire('seances', `sequence_id=in.(${sq.map((x) => x.id).join(',')})&order=numero`) : [],
       db.lire('commentaires', `promotion_id=eq.${P.id}&order=cree_le`).catch(() => []),
-      db.lire('seances_realisees', `promotion_id=eq.${P.id}`).then((l) => { faites = new Map(l.map((r) => [r.seance_id, r])); }).catch(() => { faites = null; })]);
+      db.lire('seances_realisees', `promotion_id=eq.${P.id}`).then((l) => { faites = new Map(l.map((r) => [r.seance_id, r])); }).catch(() => { faites = null; }),
+      db.lire('seances', `promotion_id=eq.${P.id}&sequence_id=is.null&order=matiere_id,numero`).catch(() => [])]);   // séances hors séquence (script 41)
     commentaires = new Map();
     for (const x of co) commentaires.set(x.seance_id, (commentaires.get(x.seance_id) || []).concat(x));
     semaines = new Map(s.map((x) => [x.semaine, x]));
@@ -80,9 +81,15 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     avecElements = c.length ? 'elements' in c[0] : await db.lire('progression_cases', 'select=elements&limit=1').then(() => true).catch(() => false);
     sequences = new Map(sq.map((x) => [x.id, x]));
     seances = new Map(se.map((x) => [x.id, { ...x, seq: sequences.get(x.sequence_id) }]));
+    // séances hors séquence : placées comme les autres, numérotées « HS.n », fiche dans #/fiches/h-ID
+    for (const x of libres || []) seances.set(x.id, { ...x, seq: seqHors(x) });
   }
+  // une pseudo-séquence « Hors séquence » par matière (regroupe ses séances dans les listes)
+  const horsMat = new Map();
+  const seqHors = (x) => { if (!horsMat.has(x.matiere_id)) horsMat.set(x.matiere_id, { id: 'hs-' + x.matiere_id, numero: 'HS', intitule: 'Hors séquence', matiere_id: x.matiere_id, hors: true }); return horsMat.get(x.matiere_id); };
+  const libSeq = (sq) => (sq.hors ? 'Hors séquence' : `Séquence ${sq.numero}${sq.intitule ? ' · ' + sq.intitule : ''}`);
   const seancesDe = (m) => [...seances.values()].filter((x) => x.seq.matiere_id === m.id)
-    .sort((a, b) => a.seq.numero - b.seq.numero || a.numero - b.numero);
+    .sort((a, b) => (a.seq.hors ? 1e6 : a.seq.numero) - (b.seq.hors ? 1e6 : b.seq.numero) || a.numero - b.numero);
   const num = (x) => `${x.seq.numero}.${x.numero}`;
   // prérequis (antériorités) : chaque séance prérequise doit commencer une semaine AVANT la séance
   const debutDe = (id) => { let d = null; for (const c of cases.values()) if (idsCase(c).includes(id) && (d === null || c.semaine < d)) d = c.semaine; return d; };
@@ -623,7 +630,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     if (se) {
       const suite = enCours(w) && prec.get(m.id) === cle;
       const precSe = prec.get(m.id)?.startsWith('s') ? seances.get(parseInt(prec.get(m.id).slice(1), 10)) : null;
-      if (!suite && (!precSe || precSe.seq.id !== se.seq.id)) td.append(h('div', { class: 'bande-seq' }, `Séquence ${se.seq.numero}`, se.seq.intitule ? ' · ' + se.seq.intitule : ''));
+      if (!suite && (!precSe || precSe.seq.id !== se.seq.id)) td.append(h('div', { class: 'bande-seq' }, libSeq(se.seq)));
       const puce = h('div', { class: 'puce' + (suite ? ' suite' : '') + (verrou ? ' bloquee' : ''), draggable: bouge ? 'true' : null,
         title: se.objectifs_ops ? 'Objectifs opérationnels :\n' + se.objectifs_ops : (se.objectif_inter || '') },
         verrou ? h('span', { class: 'cadenas', title: 'Séance bloquée à cette date : elle ne bouge pas quand on déplace ou décale les autres' }, '🔒') : null,
@@ -907,14 +914,14 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     for (const x of cases.values()) if (x.matiere_id === m.id) idsCase(x).forEach((id) => ou.set(id, (ou.get(id) || []).concat('S' + semaineIso(lundi(x.semaine)))));
     const choix = h('select', { class: 'champ', disabled: !modif },
       h('option', { value: '' }, '— aucune séance —'),
-      [...new Map(liste.map((x) => [x.seq.id, x.seq])).values()].map((sq) => h('optgroup', { label: `Séquence ${sq.numero}${sq.intitule ? ' · ' + sq.intitule : ''}` },
+      [...new Map(liste.map((x) => [x.seq.id, x.seq])).values()].map((sq) => h('optgroup', { label: libSeq(sq) },
         liste.filter((x) => x.seq.id === sq.id).map((x) => h('option', { value: x.id, selected: x.id === c.seance_id },
           `${num(x)} – ${x.titre || 'sans titre'}${ou.has(x.id) ? '   (placée : ' + ou.get(x.id).join(', ') + ')' : ''}`)))));
     // 2e, 3e, 4e séances de la même semaine (une séance déjà placée la semaine d'avant s'y prolonge)
     const ORD = ['', 'Deuxième', 'Troisième', 'Quatrième'];
     const autres = [1, 2, 3].slice(0, maxSeances - 1).map((k) => h('select', { class: 'champ', disabled: !modif },
       h('option', { value: '' }, '— aucune —'),
-      [...new Map(liste.map((x) => [x.seq.id, x.seq])).values()].map((sq) => h('optgroup', { label: `Séquence ${sq.numero}${sq.intitule ? ' · ' + sq.intitule : ''}` },
+      [...new Map(liste.map((x) => [x.seq.id, x.seq])).values()].map((sq) => h('optgroup', { label: libSeq(sq) },
         liste.filter((x) => x.seq.id === sq.id).map((x) => h('option', { value: x.id, selected: x.id === c[COLS[k]] },
           `${num(x)} – ${x.titre || 'sans titre'}${ou.has(x.id) ? '   (placée : ' + ou.get(x.id).join(', ') + ')' : ''}`))))));
     // durée de chaque séance cette semaine (0,5 h à 8 h) et durée du créneau (1 h à 8 h)
@@ -964,7 +971,7 @@ export async function pageProgression(zone, arg, ctx, opts = {}) {
     const montrer = () => {
       const x = seances.get(Number(choix.value));
       vider(infos, x ? [
-        h('p', {}, h('b', {}, `Séquence ${x.seq.numero} : `), x.seq.intitule || ''),
+        h('p', {}, x.seq.hors ? h('b', {}, 'Hors séquence') : [h('b', {}, `Séquence ${x.seq.numero} : `), x.seq.intitule || '']),
         x.objectif_inter ? h('p', {}, h('b', {}, 'Objectif intermédiaire : '), x.objectif_inter) : null,
         x.objectifs_ops ? h('div', { class: 'ops' }, h('b', {}, 'Objectifs opérationnels'), h('pre', {}, x.objectifs_ops)) : null,
         (x.competences || []).length ? h('p', {}, h('b', {}, 'Compétences : '), x.competences.map((k) => `${k} ${ref.comp[k]?.libelle_court || ''}`).join(' · ')) : null,
