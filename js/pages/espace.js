@@ -144,13 +144,11 @@ async function afficher(E, C, zone, arg, ctx, moi) {
 
   // ------------------------------------------------------------------ outils
   const aMoi = (x) => x.proprietaire === moi;
-  const sousThemes = (id, proprio = null) => [...T.values()].filter((t) => (t.parent_id ?? null) === id && (proprio === null || t.proprietaire === proprio) && !t.masque_nuage).sort((a, b) => a.ordre - b.ordre || compareTitres(a.nom, b.nom));
-  // ordre des documents : ordre d'ajout puis titre ; un dossier trié à la main (glisser-déposer : ordre < 1000) garde l'ordre choisi
-  const livresDe = (id, proprio) => {
-    const l = [...L.values()].filter((x) => (x.theme_id ?? null) === id && (id !== null || x.proprietaire === proprio));
-    const main = l.some((x) => x.ordre < 1000);
-    return l.sort((a, b) => (main ? a.ordre - b.ordre : 0) || a.ordre - b.ordre || compareTitres(a.titre, b.titre));
-  };
+  // ordre alphabétique des dossiers et des fichiers (un dossier numéroté sur Nuage « 01 - … » garde son rang)
+  const triDossiers = (a, b) => compareTitres(a.dossier ? String(a.dossier).split('/').pop() : a.nom, b.dossier ? String(b.dossier).split('/').pop() : b.nom) || compareTitres(a.nom, b.nom);
+  const sousThemes = (id, proprio = null) => [...T.values()].filter((t) => (t.parent_id ?? null) === id && (proprio === null || t.proprietaire === proprio) && !t.masque_nuage).sort(triDossiers);
+  const livresDe = (id, proprio) => [...L.values()].filter((x) => (x.theme_id ?? null) === id && (id !== null || x.proprietaire === proprio))
+    .sort((a, b) => compareTitres(a.titre, b.titre));
   const descendants = (id) => { const o = []; const p = [id]; while (p.length) { const x = p.pop(); for (const t of sousThemes(x)) { o.push(t); p.push(t.id); } } return o; };
   const total = (id) => [id, ...descendants(id).map((t) => t.id)].reduce((s, x) => s + livresDe(x).length, 0);
   const chemin = (t) => { const l = []; let p = t; let n = 0; while (p && n++ < 50) { l.unshift(p); p = p.parent_id ? T.get(p.parent_id) : null; } return l; };
@@ -266,7 +264,7 @@ async function afficher(E, C, zone, arg, ctx, moi) {
     const autres = [...new Set([...T.values(), ...L.values()].filter((x) => !aMoi(x)).map((x) => x.proprietaire))];
     if (!autres.length) return h('p', { class: 'vide' }, `Aucun ${E.fiche} n’est encore partagé avec vous.`);
     return autres.map((u) => {
-      const th = [...T.values()].filter((t) => t.proprietaire === u && (!t.parent_id || !T.has(t.parent_id))).sort((a, b) => a.ordre - b.ordre);
+      const th = [...T.values()].filter((t) => t.proprietaire === u && (!t.parent_id || !T.has(t.parent_id))).sort(triDossiers);
       const li = [...L.values()].filter((l) => l.proprietaire === u && (!l.theme_id || !T.has(l.theme_id)));
       return h('section', { class: 'groupe-proprio-biblio' }, h('h2', { class: 'titre-section' }, '👤 ', nomCollegue(u)), th.length ? tuiles(th, null) : null, li.length ? listeLivres(li) : null);
     });
@@ -297,7 +295,7 @@ async function afficher(E, C, zone, arg, ctx, moi) {
       h('section', { class: 'bloc-sommaire' }, h('h2', { class: 'titre-section' }, `${E.icone} ${E.titre.replace(/^\S+\s+/, '')} · ${pluriel(mesLivres.length, E.fiche, E.fiches)}`),
         mesLivres.length || sousThemes(null, moi).length ? arbre(sousThemes(null, moi), livresDe(null, moi)) : h('p', { class: 'vide' }, `Aucun ${E.fiche} pour l’instant.`)),
       ...autres.map((u) => {
-        const th = [...T.values()].filter((t) => t.proprietaire === u && (!t.parent_id || !T.has(t.parent_id))).sort((a, b) => a.ordre - b.ordre || compareTitres(a.nom, b.nom));
+        const th = [...T.values()].filter((t) => t.proprietaire === u && (!t.parent_id || !T.has(t.parent_id))).sort(triDossiers);
         const li = [...L.values()].filter((l) => l.proprietaire === u && (!l.theme_id || !T.has(l.theme_id)));
         return h('section', { class: 'bloc-sommaire' }, h('h2', { class: 'titre-section' }, `👥 Partagé par ${nomCollegue(u)}`), arbre(th, li));
       })];
@@ -553,6 +551,7 @@ async function afficher(E, C, zone, arg, ctx, moi) {
   }
   let glisse = null;
   function glisserTuile(el, t) {
+    return;   // ordre alphabétique : plus de tri manuel des dossiers
     el.draggable = true;
     el.addEventListener('dragstart', (e) => { glisse = t; e.dataTransfer.effectAllowed = 'move'; el.classList.add('glisse'); });
     el.addEventListener('dragend', () => { glisse = null; el.classList.remove('glisse'); });
@@ -574,12 +573,13 @@ async function afficher(E, C, zone, arg, ctx, moi) {
     if (!triable(l)) return;
     el.draggable = true; el.classList.add('triable');
     el.querySelectorAll('a, img').forEach((x) => { x.draggable = false; });
-    el.title = 'Glisser pour changer l’ordre, ou déposer sur un dossier pour l’y ranger';
+    el.title = 'Glisser sur un dossier pour l’y ranger (les documents sont classés par ordre alphabétique)';
     el.prepend(h('span', { class: 'poignee-livre', 'aria-hidden': 'true' }, '⠿'));
     el.addEventListener('dragstart', (e) => { glisseL = l; e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', String(l.id)); } catch { /* rien */ } setTimeout(() => el.classList.add('glisse'), 0); });
     el.addEventListener('dragend', () => { glisseL = null; el.classList.remove('glisse'); document.querySelectorAll('.livre-biblio.avant, .livre-biblio.apres').forEach((x) => x.classList.remove('avant', 'apres')); });
     const cote = (e) => { const r = el.getBoundingClientRect(); return e.clientY < r.top + r.height / 2 ? 'avant' : 'apres'; };
     el.addEventListener('dragover', (e) => {
+      return;   // ordre alphabétique : plus de tri manuel
       if (!glisseL || glisseL === l || (glisseL.theme_id ?? null) !== (l.theme_id ?? null)) return;
       e.preventDefault(); e.dataTransfer.dropEffect = 'move';
       const c = cote(e); el.classList.toggle('avant', c === 'avant'); el.classList.toggle('apres', c === 'apres');

@@ -15,7 +15,7 @@ export async function choisirDocuments(ctx, ref, x, esp = 'cours') {
     await chargerReglages().catch(() => null);
     livres = livres.filter((l) => !masqueeNuage(l));   // ressources plus partagées sur Nuage : non proposées
     // dossiers et documents de « Mes cours » sous une forme commune (les dossiers ont un identifiant « d… »)
-    rows = [...themes.map((t) => ({ id: 'd' + t.id, type: 'dossier', parent_id: t.parent_id ? 'd' + t.parent_id : null, titre: t.nom, proprietaire: t.proprietaire, ordre: t.ordre, espace: t.espace })),
+    rows = [...themes.map((t) => ({ id: 'd' + t.id, type: 'dossier', parent_id: t.parent_id ? 'd' + t.parent_id : null, titre: t.nom, dossier: t.dossier, proprietaire: t.proprietaire, ordre: t.ordre, espace: t.espace })),
       ...livres.map((l) => ({ id: l.id, type: 'cours', parent_id: l.theme_id ? 'd' + l.theme_id : null, titre: l.titre, proprietaire: l.proprietaire, ordre: 1e6 + l.ordre, savoirs: l.savoirs || [], lien: l.lien || '', genre: l.genre || 'cours', espace: l.espace }))];
   } catch { erreur(new Error('« Mes cours » n’est pas encore installé : l’administrateur doit exécuter le script SQL 26.')); return false; }
   rows = [...new Map(rows.map((r) => [r.id, r])).values()];   // jamais deux fois le même document ou dossier
@@ -40,11 +40,14 @@ export async function choisirDocuments(ctx, ref, x, esp = 'cours') {
   const rech = h('input', { class: 'champ', placeholder: divers ? 'Rechercher une ressource (titre)…' : 'Rechercher un cours (titre, savoir)…' });
   const corps = h('div', { class: 'liste-choix' });
   const sans = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  // dossiers d'abord, puis ordre alphabétique (« 01 - … » sur Nuage garde son rang)
+  const nomTri = (r) => (r.type === 'dossier' && r.dossier ? String(r.dossier).split('/').pop() : r.titre || '');
+  const alpha = (x, y) => (x.type === y.type ? 0 : x.type === 'dossier' ? -1 : 1) || String(nomTri(x)).localeCompare(String(nomTri(y)), 'fr', { numeric: true, sensitivity: 'base' });
   const caseDoc = (r) => h('label', { class: 'option' }, h('input', { type: 'checkbox', checked: choix.has(r.id), onchange: (e) => { e.target.checked ? choix.add(r.id) : choix.delete(r.id); compter(); } }),
     iconeDoc(r) + ' ', h('b', {}, r.titre || 'Document sans titre'), (r.savoirs || []).length ? h('small', { class: 'detail-choix' }, 'Savoirs : ' + r.savoirs.join(', ')) : divers ? null : h('small', { class: 'detail-choix' }, 'aucun savoir associé'));
   // arborescence : un dossier = un bloc repliable (ouvert s'il contient un document coché, ou pendant une recherche)
   const enfants = (parent, proprio) => rows.filter((r) => (r.parent_id ?? null) === parent && r.proprietaire === proprio && (r.type === 'dossier' || dansOrdre.has(r.id)))
-    .sort((x, y) => (x.type === y.type ? 0 : x.type === 'dossier' ? -1 : 1) || (x.ordre ?? 0) - (y.ordre ?? 0) || String(x.titre).localeCompare(String(y.titre)));
+    .sort(alpha);
   const docsSous = (d) => ordre.filter((r) => { let p = R.get(r.parent_id), n = 0; while (p && n++ < 50) { if (p.id === d.id) return true; p = R.get(p.parent_id); } return false; });
   const compteurs = [];
   const compter = () => compteurs.forEach(([el, d]) => { const n = docsSous(d).filter((r) => choix.has(r.id)).length; el.textContent = n ? `${n} coché(s)` : ''; });
@@ -65,7 +68,7 @@ export async function choisirDocuments(ctx, ref, x, esp = 'cours') {
     const blocs = proprios.map((u) => {
       // racine : éléments sans dossier (ou dont le dossier n'est pas visible)
       const racine = rows.filter((r) => r.proprietaire === u && (!r.parent_id || !R.has(r.parent_id)) && (r.type === 'dossier' ? (r.espace || 'cours') === esp : dansOrdre.has(r.id)))
-        .sort((x, y) => (x.type === y.type ? 0 : x.type === 'dossier' ? -1 : 1) || (x.ordre ?? 0) - (y.ordre ?? 0));
+        .sort(alpha);
       const contenu = branche(racine, 0);
       if (!contenu.length) return null;
       const nomE = divers ? 'Ressources diverses' : 'Cours';

@@ -532,7 +532,7 @@ async function pageDocuments(zone, arg, divers = false) {
   const CLE = divers ? 'divers-ouverts' : 'docs-ouverts';
   let ouverts; try { ouverts = new Set(JSON.parse(localStorage.getItem(CLE) || '[]')); } catch { ouverts = new Set(); }
   const memoriser = () => { try { localStorage.setItem(CLE, JSON.stringify([...ouverts])); } catch { /* stockage indisponible */ } };
-  const tri = (x, y) => (x.ordre ?? 0) - (y.ordre ?? 0) || String(x.nom || x.titre || '').localeCompare(String(y.nom || y.titre || ''), 'fr', { numeric: true });
+  const tri = (x, y) => String(x.nom || x.titre || '').localeCompare(String(y.nom || y.titre || ''), 'fr', { numeric: true });
   const trouve = (d, t) => !t.length || t.every((m) => sansAccent([d.titre, chemin(d.theme_id).join(' '), (d.sommaire || []).map((e) => e.t).join(' ')].join(' ')).includes(m));
   // arborescence compacte d'une liste de documents (seuls les dossiers qui en contiennent apparaissent)
   const arbre = (docs, t) => {
