@@ -18,6 +18,7 @@ export async function choisirDocuments(ctx, ref, x, esp = 'cours') {
     rows = [...themes.map((t) => ({ id: 'd' + t.id, type: 'dossier', parent_id: t.parent_id ? 'd' + t.parent_id : null, titre: t.nom, proprietaire: t.proprietaire, ordre: t.ordre, espace: t.espace })),
       ...livres.map((l) => ({ id: l.id, type: 'cours', parent_id: l.theme_id ? 'd' + l.theme_id : null, titre: l.titre, proprietaire: l.proprietaire, ordre: 1e6 + l.ordre, savoirs: l.savoirs || [], lien: l.lien || '', genre: l.genre || 'cours', espace: l.espace }))];
   } catch { erreur(new Error('« Mes cours » n’est pas encore installé : l’administrateur doit exécuter le script SQL 26.')); return false; }
+  rows = [...new Map(rows.map((r) => [r.id, r])).values()];   // jamais deux fois le même document ou dossier
   const R = new Map(rows.map((r) => [r.id, r]));
   const autres = (x.cours_lies || []).filter((c) => (c.espace === 'divers') !== divers);   // l'autre colonne : inchangée
   const anciens = (x.cours_lies || []).filter((c) => (c.espace === 'divers') === divers);
@@ -33,25 +34,48 @@ export async function choisirDocuments(ctx, ref, x, esp = 'cours') {
   const ESP = [esp], parcourirE = (parent, proprio, esp) => rows.filter((r) => (r.parent_id ?? null) === parent && r.proprietaire === proprio && (parent !== null || (r.espace || 'cours') === esp))
     .forEach((r) => { if (r.type === 'cours') ordre.push(r); else parcourir(r.id, proprio); });
   for (const u of proprios) for (const esp of ESP) { parcourirE(null, u, esp); rows.filter((r) => r.proprietaire === u && (r.espace || 'cours') === esp && r.parent_id && !R.has(r.parent_id)).forEach((r) => { if (r.type === 'cours') ordre.push(r); else parcourir(r.id, u); }); }
+  { const vus = new Set(), u = ordre.filter((r) => !vus.has(r.id) && vus.add(r.id)); ordre.length = 0; ordre.push(...u); }   // un document n'apparaît qu'une fois
+  const dansOrdre = new Set(ordre.map((r) => r.id));
   const disparus = anciens.filter((c) => !R.has(c.id));
   const rech = h('input', { class: 'champ', placeholder: divers ? 'Rechercher une ressource (titre)…' : 'Rechercher un cours (titre, savoir)…' });
   const corps = h('div', { class: 'liste-choix' });
   const sans = (t) => String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const caseDoc = (r) => h('label', { class: 'option' }, h('input', { type: 'checkbox', checked: choix.has(r.id), onchange: (e) => { e.target.checked ? choix.add(r.id) : choix.delete(r.id); compter(); } }),
+    iconeDoc(r) + ' ', h('b', {}, r.titre || 'Document sans titre'), (r.savoirs || []).length ? h('small', { class: 'detail-choix' }, 'Savoirs : ' + r.savoirs.join(', ')) : divers ? null : h('small', { class: 'detail-choix' }, 'aucun savoir associé'));
+  // arborescence : un dossier = un bloc repliable (ouvert s'il contient un document coché, ou pendant une recherche)
+  const enfants = (parent, proprio) => rows.filter((r) => (r.parent_id ?? null) === parent && r.proprietaire === proprio && (r.type === 'dossier' || dansOrdre.has(r.id)))
+    .sort((x, y) => (x.type === y.type ? 0 : x.type === 'dossier' ? -1 : 1) || (x.ordre ?? 0) - (y.ordre ?? 0) || String(x.titre).localeCompare(String(y.titre)));
+  const docsSous = (d) => ordre.filter((r) => { let p = R.get(r.parent_id), n = 0; while (p && n++ < 50) { if (p.id === d.id) return true; p = R.get(p.parent_id); } return false; });
+  const compteurs = [];
+  const compter = () => compteurs.forEach(([el, d]) => { const n = docsSous(d).filter((r) => choix.has(r.id)).length; el.textContent = n ? `${n} coché(s)` : ''; });
   const remplir = () => {
     const q = sans(rech.value).split(/\s+/).filter(Boolean);
-    let grp = null;
     const ok = (r) => !q.length || q.every((m) => sans(r.titre + ' ' + (r.savoirs || []).join(' ') + ' ' + chemin(r)).includes(m));
-    vider(corps, ordre.filter(ok).flatMap((r) => {
-      const out = [];
-      const nomE = r.espace === 'divers' ? 'Ressources diverses' : 'Cours';
-      const g = (r.proprietaire === moi ? (r.espace === 'divers' ? 'Mes ressources diverses' : 'Mes cours') : nomE + ' partagés par ' + nomDe(r.proprietaire)) + (chemin(r) ? ' · ' + chemin(r) : '');
-      if (g !== grp) { grp = g; out.push(h('div', { class: 'groupe' }, g)); }
-      out.push(h('label', { class: 'option' }, h('input', { type: 'checkbox', checked: choix.has(r.id), onchange: (e) => (e.target.checked ? choix.add(r.id) : choix.delete(r.id)) }),
-        iconeDoc(r) + ' ', h('b', {}, r.titre || 'Document sans titre'), (r.savoirs || []).length ? h('small', { class: 'detail-choix' }, 'Savoirs : ' + r.savoirs.join(', ')) : h('small', { class: 'detail-choix' }, 'aucun savoir associé')));
-      return out;
-    }), disparus.length ? [h('div', { class: 'groupe' }, divers ? 'Ressources plus disponibles (supprimées ou plus partagées)' : 'Cours plus disponibles (supprimés ou plus partagés)'),
+    compteurs.length = 0;
+    const branche = (liste, prof) => liste.flatMap((r) => {
+      if (r.type !== 'dossier') return ok(r) ? [caseDoc(r)] : [];
+      const sous = docsSous(r);
+      if (!sous.some(ok)) return [];
+      const nb = h('small', { class: 'nb-coches' });
+      compteurs.push([nb, r]);
+      return [h('details', { class: 'dossier-choix', open: q.length > 0 || sous.some((y) => choix.has(y.id)) },
+        h('summary', {}, '📁 ', h('b', {}, r.titre || 'Dossier'), h('small', { class: 'gris' }, ` · ${sous.length} document(s)`), ' ', nb),
+        h('div', { class: 'contenu-dossier' }, branche(enfants(r.id, r.proprietaire), prof + 1)))];
+    });
+    const blocs = proprios.map((u) => {
+      // racine : éléments sans dossier (ou dont le dossier n'est pas visible)
+      const racine = rows.filter((r) => r.proprietaire === u && (!r.parent_id || !R.has(r.parent_id)) && (r.type === 'dossier' ? (r.espace || 'cours') === esp : dansOrdre.has(r.id)))
+        .sort((x, y) => (x.type === y.type ? 0 : x.type === 'dossier' ? -1 : 1) || (x.ordre ?? 0) - (y.ordre ?? 0));
+      const contenu = branche(racine, 0);
+      if (!contenu.length) return null;
+      const nomE = divers ? 'Ressources diverses' : 'Cours';
+      return [h('div', { class: 'groupe' }, u === moi ? (divers ? 'Mes ressources diverses' : 'Mes cours') : nomE + ' partagés par ' + nomDe(u)), contenu];
+    });
+    vider(corps, blocs, disparus.length ? [h('div', { class: 'groupe' }, divers ? 'Ressources plus disponibles (supprimées ou plus partagées)' : 'Cours plus disponibles (supprimés ou plus partagés)'),
       disparus.map((c) => h('label', { class: 'option' }, h('input', { type: 'checkbox', checked: choix.has(c.id), onchange: (e) => (e.target.checked ? choix.add(c.id) : choix.delete(c.id)) }), '📘 ', h('b', {}, c.titre)))] : null,
-    !ordre.length ? h('p', { class: 'vide' }, divers ? 'Aucune ressource : ajoutez vos documents dans « Mes ressources → Mes ressources diverses ».' : 'Aucun document renseigné : ajoutez vos cours, exercices, évaluations… dans « Mes ressources → Mes cours ».') : null);
+    !ordre.length ? h('p', { class: 'vide' }, divers ? 'Aucune ressource : ajoutez vos documents dans « Mes ressources → Mes ressources diverses ».' : 'Aucun document renseigné : ajoutez vos cours, exercices, évaluations… dans « Mes ressources → Mes cours ».')
+      : q.length && !ordre.some(ok) ? h('p', { class: 'vide' }, 'Aucun document ne correspond à la recherche.') : null);
+    compter();
   };
   rech.addEventListener('input', remplir); remplir();
   const ok = await fenetre(divers ? `Ressources · séance ${x.titre || ''}` : `Cours mobilisés · séance ${x.titre || ''}`, h('div', {},

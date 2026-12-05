@@ -213,7 +213,8 @@ export async function nuageListe(lien, { force = false } = {}) {
   const k = String(lien || '').trim(), m = listesNuage.get(k);
   if (m && !force && Date.now() - m.t < 60000) return m.l;
   const d = await fonctionServeur('nuage', { action: 'liste', lien: k });
-  const l = (d.fichiers || []).map((x) => ({ ...x, c: String(x.c).normalize('NFC') })).filter((x) => x.c && !ignore(x.c));
+  const vus = new Set();   // un fichier ou dossier listé plusieurs fois par Nuage n'apparaît qu'une fois
+  const l = (d.fichiers || []).map((x) => ({ ...x, c: String(x.c).normalize('NFC').replace(/^\/+|\/+$/g, '') })).filter((x) => x.c && !ignore(x.c) && !vus.has(x.c) && vus.add(x.c));
   listesNuage.set(k, { l, t: Date.now() });
   return l;
 }

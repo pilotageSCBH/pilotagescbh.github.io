@@ -2680,3 +2680,9 @@ td.note.calculee .note-sel { font-style: italic; }
 .grille-infos .info-perso .lib::after { content: ' ✎'; font-weight: 400; opacity: .6; }
 .remettre-auto { opacity: .55; padding: 0 4px; } .remettre-auto:hover { opacity: 1; }
 @media print { .grille-infos .info-perso .lib::after { content: ''; } .grille-infos .info-perso .val, .grille-infos .info-perso .champ { font-style: normal; } }
+/* choix de cours / ressources : arborescence des dossiers */
+.liste-choix .dossier-choix { border-bottom: 1px solid #EEF2F1; }
+.liste-choix .dossier-choix > summary { cursor: pointer; padding: 6px 8px; font-size: 13px; list-style-position: inside; }
+.liste-choix .dossier-choix > summary:hover { background: #F6FAF9; }
+.liste-choix .dossier-choix .nb-coches { color: var(--fonce); font-weight: 700; }
+.liste-choix .contenu-dossier { margin-left: 18px; border-left: 2px solid var(--clair); }
