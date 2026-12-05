@@ -10,6 +10,7 @@ import { bandeauCreation } from './contratsLibres.js';
 import { boutonIA, champs, aEcrire, resume } from '../ia.js';
 import { voitDoc, nonPartage, boutonPartageDoc } from '../partageDocs.js';
 import { chargerEntete, infosModifiables } from '../entetes.js';
+import { texteModalites } from '../majFiches.js';
 
 // anciens intitulés proposés par défaut : retirés (les phases se rédigent entièrement)
 const PHASES_ANCIENNES = ['Lancement (contexte, objectifs)', 'Découverte / recherche', 'Structuration (synthèse)', 'Application / entraînement', 'Évaluation et bilan'];
@@ -73,7 +74,7 @@ export async function pageFiches(zone, arg, ctx) {
   // fiches de déroulement commencées (phases ou rubriques remplies) : ✓ / ○ sur les onglets
   const remplie = new Set(libre || !seances.length ? [] : (await db.lire('fiches_seance', `seance_id=in.(${seances.map((x) => x.id).join(',')})`).catch(() => []))
     .filter((f) => (Array.isArray(f.phases) && f.phases.some((p) => p.phase || p.activite || p.enseignant || p.eleves)) || f.evaluation || f.bilan).map((f) => f.seance_id));
-  const prepaRemplie = ['activites', 'situation', 'modalites', 'ressources'].some((k) => String(ficheSeq[k] || '').trim());
+  const prepaRemplie = ['activites', 'modalites', 'ressources'].some((k) => String(ficheSeq[k] || '').trim());
   // contrats formatifs avec au moins un critère rédigé
   const contratRedige = new Set();
   if (!libre && seances.length && groupe === 'contrats') {
@@ -184,11 +185,8 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
     const taches = [...new Set(seances.flatMap((x) => (x.objectifs_ops.match(/\[(A\d+-T\d+)\]/g) || []).map((t) => t.slice(1, -1))))];
     const sugg = taches.map((t) => `${t} – ${ref.taches.find((x) => x.code === t)?.libelle || ''}`).join('\n');
     // modalités d'évaluation proposées : une évaluation formative de 20 min à la fin de chaque séance
-    const suggModalites = ['Évaluations formatives : à la fin de chaque séance (20 minutes), sur les critères de la fiche contrat formative de la séance.',
-      ...seances.map((x) => `- Séance ${numSeance(sq, x)}${x.titre ? ' · ' + x.titre : ''} : évaluation formative en fin de séance (20 min)`),
-      'Évaluation sommative : en fin de séquence, sur les critères de la fiche contrat sommative.'].join('\n');
+    const suggModalites = texteModalites(seances, (x) => numSeance(sq, x));
     const RUB = [['activites', 'Activités et tâches', 'Activités et tâches professionnelles du référentiel visées (codes et libellés, une par ligne)'],
-      ['situation', 'Situation professionnelle', 'Situation professionnelle / support de la séquence (contexte d’entreprise ou de chantier réaliste)'],
       ['prerequis', 'Prérequis', 'Prérequis nécessaires (savoirs et savoir-faire, une ligne par prérequis)'],
       ['modalites', 'Modalités d’évaluation', 'Modalités d’évaluation (formatives et sommatives, forme, moment, critères principaux) ; règle à respecter : l’évaluation formative de chaque séance se fait à la fin de la séance et dure 20 minutes'],
       ['ressources', 'Ressources', 'Ressources et supports (documents, logiciels, matériel, normes, DTU, sites de référence)']];
@@ -220,7 +218,6 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
       zoneTexte('Activités et tâches du référentiel visées', ficheSeq.activites, maj('activites'), sugg ? 'Tâches citées dans les séances :\n' + sugg : ''),
       modif && sugg && !ficheSeq.activites ? h('button', { class: 'lien petit', onclick: async (e) => {
         try { await maj('activites')(sugg); ficheSeq.activites = sugg; preparation(); } catch (x) { erreur(x); } } }, '＋ reprendre les tâches citées dans les séances') : null,
-      zoneTexte('Situation professionnelle / support', ficheSeq.situation, maj('situation'), 'ex. chantier fil rouge, dossier d’une affaire réelle…'),
       zoneTexte('Prérequis', ficheSeq.prerequis, maj('prerequis')),
       h('div', { class: 'rubrique' }, h('h3', {}, 'Séances de la séquence'),
         h('table', { class: 'table-fiche auto' }, h('thead', {}, h('tr', {}, ['N°', 'Séance', 'Durée', 'Objectif intermédiaire', 'Compétences', 'Savoirs'].map((t) => h('th', {}, t)))),
@@ -738,7 +735,7 @@ export async function modelesSequence(S, ctx, choisis) {
       out.push({ fichier: `${num(0)}_Fiche_de_preparation_sequence_${sq.numero}.pdf`, titre: `Fiche de préparation · séquence ${sq.numero}`, pied, blocs: [
         { t: 'titre', texte: 'FICHE DE PRÉPARATION DE SÉQUENCE', sous: `Séquence ${sq.numero} · ${sq.intitule || ''}`, couleur: m.couleur },
         { t: 'infos', paires: [['Matière', m.nom], ['Enseignant', profs], ['Promotion', promo], ['Effectif', effectif], ['Volume', volume]] },
-        R('Objectif principal', sq.objectif, { gras: true, gris: true }), R('Activités et tâches du référentiel visées', p.activites), R('Situation professionnelle / support', p.situation), R('Prérequis', p.prerequis),
+        R('Objectif principal', sq.objectif, { gras: true, gris: true }), R('Activités et tâches du référentiel visées', p.activites), R('Prérequis', p.prerequis),
         { t: 'table', titre: 'Séances de la séquence', colonnes: [{ titre: 'N°', part: 5, gras: true }, { titre: 'Séance', part: 22, gras: true }, { titre: 'Durée', part: 7 },
           { titre: 'Objectif intermédiaire', part: 34 }, { titre: 'Compétences', part: 14 }, { titre: 'Savoirs', part: 18 }],
         lignes: seances.map((y) => [`${sq.numero}.${y.numero}`, y.titre, heures(y.duree == null ? null : Number(y.duree)), y.objectif_inter, (y.competences || []).join(' '), (y.savoirs || []).join(' ')]) },

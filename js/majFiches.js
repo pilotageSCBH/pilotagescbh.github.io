@@ -2,11 +2,17 @@
 // - contrats sommatifs : une rubrique par compétence des séances de la séquence (ajout des nouvelles, retrait des anciennes) ;
 // - contrats formatifs : une rubrique par objectif opérationnel de la séance (critères = résultats attendus de la tâche citée) ;
 // - fiches de préparation : « Activités et tâches visées » = tâches citées dans les séances [A1-T1] (si elles en citent) ;
+// - modalités d'évaluation des fiches de préparation : évaluation formative de 20 min à la fin de chaque séance ;
 // - en option, prérequis des fiches de préparation = séances prérequises du séquençage (les fiches de déroulement les lisent directement).
 // Une rubrique devenue inutile est supprimée, sauf si des notes y sont saisies ou si un QCM est couplé au contrat :
 // elle est alors seulement « retirée » (masquée, récupérable avec « Voir les critères retirés »).
 import { db } from './api.js';
 import { h, fenetre, toast } from './ui.js';
+
+// modalités d'évaluation d'une séquence : une évaluation formative de 20 min à la fin de chaque séance (aussi utilisé par fiches.js)
+export const texteModalites = (seances, num) => ['Évaluations formatives : à la fin de chaque séance (20 minutes), sur les critères de la fiche contrat formative de la séance.',
+  ...seances.map((x) => `- Séance ${num(x)}${x.titre ? ' · ' + x.titre : ''} : évaluation formative en fin de séance (20 min)`),
+  'Évaluation sommative : en fin de séquence, sur les critères de la fiche contrat sommative.'].join('\n');
 
 const ligneOp = (l) => l.replace(/^\s*(?:[-*•–]+|\d+[.)])\s*/, '').trim();
 const objectifs = (x) => String(x.objectifs_ops || '').replace(/\r/g, '').split('\n').map(ligneOp).filter(Boolean);
@@ -100,6 +106,11 @@ async function analyser(m, ctx, ref) {
       const txt = taches.map((t) => `${t} – ${ref.taches.find((z) => z.code === t)?.libelle || ''}`).join('\n');
       if (txt !== (fs.activites || '')) p.activites = { txt, faire: () => db.enregistrer('fiches_sequence', [{ sequence_id: s.id, activites: txt }], 'sequence_id') };
     } else p.sansTaches = true;
+    // modalités d'évaluation (fiche de préparation)
+    if (xs.length) {
+      const mod = texteModalites(xs, (x) => `${s.numero}.${x.numero}`);
+      if (mod !== (fs.modalites || '')) p.modalites = { remplace: !!String(fs.modalites || '').trim(), faire: () => db.enregistrer('fiches_sequence', [{ sequence_id: s.id, modalites: mod }], 'sequence_id') };
+    }
     // prérequis (option) : séquence = séances prérequises situées hors de la séquence ; séance = ses séances prérequises
     const preSeq = [...new Set(xs.flatMap((x) => x.prerequis || []))].map(libPre).filter((v) => v && v.y.sequence_id !== s.id);
     const autresSeq = [...new Set(xs.map((x) => x.prerequis_texte).filter(Boolean))];
@@ -117,15 +128,17 @@ export async function mettreAJourFiches(m, ctx, { apresImport = false } = {}) {
   const nbContrats = plan.reduce((a, p) => a + p.contrats.length, 0);
   const nbAct = plan.filter((p) => p.activites).length;
   const nbPre = plan.reduce((a, p) => a + p.prerequis.length, 0);
+  const nbMod = plan.filter((p) => p.modalites).length;
   const sansTaches = plan.filter((p) => p.sansTaches).map((p) => p.seq.numero);
   const retenus = plan.flatMap((p) => p.contrats.flatMap((c) => c.retenus));
-  if (!nbContrats && !nbAct && !nbPre) {
+  if (!nbContrats && !nbAct && !nbPre && !nbMod) {
     toast('Les fiches sont déjà à jour du séquençage');
     return false;
   }
   const cContrats = h('input', { type: 'checkbox', checked: nbContrats > 0, disabled: !nbContrats });
   const cAct = h('input', { type: 'checkbox', checked: nbAct > 0, disabled: !nbAct });
   const cPre = h('input', { type: 'checkbox', checked: false, disabled: !nbPre });
+  const cMod = h('input', { type: 'checkbox', checked: nbMod > 0, disabled: !nbMod });
   const ok = await fenetre(`Mettre à jour les fiches · ${m.nom}`, h('div', { class: 'maj-fiches' },
     apresImport ? h('p', {}, 'Le séquençage a changé : voici ce qui peut être mis à jour dans les fiches de la matière.') : null,
     h('label', { class: 'case-maj' }, cContrats, h('span', {}, h('b', {}, `Fiches contrats (${nbContrats})`),
@@ -134,10 +147,13 @@ export async function mettreAJourFiches(m, ctx, { apresImport = false } = {}) {
     h('label', { class: 'case-maj' }, cAct, h('span', {}, h('b', {}, `Activités et tâches visées (${nbAct})`),
       h('small', {}, 'Fiches de préparation : remplacées par les tâches citées entre crochets dans les objectifs opérationnels, ex. [A1-T1].'
         + (sansTaches.length ? ` Séquence(s) ${sansTaches.join(', ')} : aucune tâche citée, rubrique laissée telle quelle.` : '')))),
+    h('label', { class: 'case-maj' }, cMod, h('span', {}, h('b', {}, `Modalités d’évaluation (${nbMod})`),
+      h('small', {}, 'Fiches de préparation : évaluation formative de 20 min à la fin de chaque séance (une ligne par séance), puis évaluation sommative en fin de séquence.'
+        + (plan.some((p) => p.modalites?.remplace) ? ' Le texte déjà écrit dans ces fiches est remplacé.' : '')))),
     h('label', { class: 'case-maj' }, cPre, h('span', {}, h('b', {}, `Prérequis (${nbPre})`),
       h('small', {}, 'Fiches de préparation : remplacés par les séances prérequises du séquençage (ce que vous y avez écrit est remplacé). Les fiches de déroulement reprennent toujours le séquençage.'))),
     retenus.length ? h('p', { class: 'avert-import' }, `⚠ ${retenus.length} rubrique(s) notée(s) ou liée(s) à un QCM ne sont pas supprimées mais retirées (récupérables) : ${retenus.join(' · ')}`) : null,
-    h('p', { class: 'aide' }, 'Situation, modalités, ressources, phases de déroulement et bilans ne sont pas modifiés. Les contrats pas encore ouverts seront créés d’après le nouveau séquençage à leur ouverture.')),
+    h('p', { class: 'aide' }, 'Ressources, phases de déroulement et bilans ne sont pas modifiés. Les contrats pas encore ouverts seront créés d’après le nouveau séquençage à leur ouverture.')),
   [{ texte: apresImport ? 'Plus tard' : 'Annuler', valeur: false }, { texte: '↻  Mettre à jour', classe: 'principal', valeur: true }], { large: true });
   if (!ok) return false;
   const attente = h('div', { class: 'toast' }, '⏳ Mise à jour des fiches…'); document.body.append(attente);
@@ -146,6 +162,7 @@ export async function mettreAJourFiches(m, ctx, { apresImport = false } = {}) {
     for (const p of plan) {
       if (cContrats.checked) for (const c of p.contrats) { await c.faire(); n++; }
       if (cAct.checked && p.activites) { await p.activites.faire(); n++; }
+      if (cMod.checked && p.modalites) { await p.modalites.faire(); n++; }
       if (cPre.checked) for (const q of p.prerequis) { await q.faire(); n++; }
     }
     toast(`${n} fiche(s) mise(s) à jour`);
