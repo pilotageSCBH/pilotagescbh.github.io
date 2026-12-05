@@ -8,7 +8,7 @@ import { h, toast, erreur } from './ui.js';
 export const TABLES = {
   sequencage: ['sequences', 'seances'],
   progression: ['progression_cases', 'progression_semaines', 'progression_jours', 'seances_realisees', 'commentaires'],
-  fiches: ['fiches_sequence', 'fiches_seance', 'contrats', 'criteres', 'notes', 'sous_criteres', 'notes_sous'],
+  fiches: ['fiches_sequence', 'fiches_seance', 'contrats', 'criteres', 'notes', 'sous_criteres', 'notes_sous', 'entetes_docs'],
   couverture: ['couverture'],
   eleves: ['eleves'],
   resultats: ['evaluations', 'resultats', 'contrats'],
@@ -17,7 +17,7 @@ export const TABLES = {
   eleve: ['appreciations', 'competences_manuelles'],
   epreuves: ['epreuves'],
   annonces: ['annonces'],
-  seancesLibres: ['seances', 'fiches_seance', 'contrats', 'criteres', 'notes', 'sous_criteres', 'notes_sous'],
+  seancesLibres: ['seances', 'fiches_seance', 'contrats', 'criteres', 'notes', 'sous_criteres', 'notes_sous', 'entetes_docs'],
 };
 
 // « Progression · semaine 5 » / « jour 37 » (rangs dans le calendrier de la promotion) → date lisible

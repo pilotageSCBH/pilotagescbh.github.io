@@ -2673,3 +2673,10 @@ td.note.calculee .note-sel { font-style: italic; }
 .texte-ref { padding: 6px 8px; font-size: 13px; line-height: 1.35; color: var(--fonce, #1d2b29); }
 .ligne-cours-lie .retirer-ressource { margin-left: 4px; opacity: .45; padding: 0 4px; font-size: 11px; }
 .ligne-cours-lie:hover .retirer-ressource { opacity: 1; color: #A43327; }
+/* en-têtes de documents modifiables (script 64) */
+.grille-infos .info-modifiable .val-champ { padding: 0 4px 0 0; display: flex; align-items: center; gap: 2px; }
+.grille-infos .info-modifiable .val-champ .champ { flex: 1; min-width: 0; background: transparent; }
+.grille-infos .info-perso .val, .grille-infos .info-perso .champ { font-style: italic; }
+.grille-infos .info-perso .lib::after { content: ' ✎'; font-weight: 400; opacity: .6; }
+.remettre-auto { opacity: .55; padding: 0 4px; } .remettre-auto:hover { opacity: 1; }
+@media print { .grille-infos .info-perso .lib::after { content: ''; } .grille-infos .info-perso .val, .grille-infos .info-perso .champ { font-style: normal; } }

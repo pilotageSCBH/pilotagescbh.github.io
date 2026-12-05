@@ -6,6 +6,7 @@ import { h, vider, champ, toast, erreur, confirmer, fenetre, imprimer, dateFr } 
 import { dessinerContrat, choixCompetences } from './contrat.js';
 import { voitDoc, nonPartage, boutonPartageDoc } from '../partageDocs.js';
 import { boutonAnnuler } from '../annuler.js';
+import { chargerEntete, infosModifiables } from '../entetes.js';
 
 const TYPES = { formatif: ['Fiche contrat formatif', '✅'], sommatif: ['Fiche contrat sommatif', '🏁'] };
 
@@ -80,6 +81,7 @@ async function fiche(zone, id, ctx) {
   const promo = ctx.promotions.find((p) => p.id === c.promotion_id);
   if (promo && promo.id !== ctx.promo.id) { ctx.choisirPromo(promo.annee_debut); return; }   // la grille de notes est celle de la promotion du contrat
   const profs = ctx.enseignantsDe(m.id).join(', ') || '—';
+  const info = infosModifiables({ cle: 'contrat:' + c.id, valeurs: await chargerEntete('contrat:' + c.id), modif, promotion_id: c.promotion_id, matiere_id: m.id });   // en-tête modifiable (script 64)
   const corps = h('div', {});
   // partage (script 57) : contrat privé par défaut
   const doc = { m: m.id, promo: c.promotion_id, sequence_id: null, type: 'contrat', cle: 'contrat:C' + c.id, libelle: `contrat hors séquence « ${c.titre || 'sans titre'} »` };
@@ -104,11 +106,7 @@ async function fiche(zone, id, ctx) {
       h('div', { class: 'tete-fiche', style: { '--couleur': m.couleur } }, h('img', { src: 'img/logo.jpg', alt: '' }),
         h('div', {}, h('h2', {}, c.type === 'sommatif' ? 'FICHE CONTRAT SOMMATIF' : 'FICHE CONTRAT FORMATIF'),
           h('p', {}, champ(c.titre, async (v) => { await db.modifier('contrats', c.id, { titre: v }); c.titre = v; }, { lecture: !modif, classe: 'titre-libre', placeholder: 'Titre de l’évaluation' })))),
-      h('div', { class: 'grille-infos' },
-        h('div', { class: 'info' }, h('span', { class: 'lib' }, 'Matière'), h('span', { class: 'val' }, m.nom)),
-        h('div', { class: 'info' }, h('span', { class: 'lib' }, 'Enseignant'), h('span', { class: 'val' }, profs)),
-        h('div', { class: 'info' }, h('span', { class: 'lib' }, 'Promotion'), h('span', { class: 'val' }, promo?.libelle || '')),
-        h('div', { class: 'info' }, h('span', { class: 'lib' }, 'Cadre'), h('span', { class: 'val' }, 'Hors séquence'))),
+      h('div', { class: 'grille-infos' }, info('Matière', m.nom), info('Enseignant', profs), info('Promotion', promo?.libelle || ''), info('Cadre', 'Hors séquence')),
       corps));
   const ref = await ctx.referentiel();
   await dessinerContrat(corps, { type: c.type, contratId: c.id, modif, ctx,

@@ -9,6 +9,7 @@ import { qrSVG, liensLibelles } from '../qr.js';
 import { bandeauCreation } from './contratsLibres.js';
 import { boutonIA, champs, aEcrire, resume } from '../ia.js';
 import { voitDoc, nonPartage, boutonPartageDoc } from '../partageDocs.js';
+import { chargerEntete, infosModifiables } from '../entetes.js';
 
 // anciens intitulés proposés par défaut : retirés (les phases se rédigent entièrement)
 const PHASES_ANCIENNES = ['Lancement (contexte, objectifs)', 'Découverte / recherche', 'Structuration (synthèse)', 'Application / entraînement', 'Évaluation et bilan'];
@@ -159,6 +160,8 @@ export async function pageFiches(zone, arg, ctx) {
   const entete = (titre, sous) => h('div', { class: 'tete-fiche', style: { '--couleur': m.couleur } },
     h('img', { src: 'img/logo.jpg', alt: '' }), h('div', {}, h('h2', {}, titre), h('p', {}, sous)));
   const info = (lib, val) => h('div', { class: 'info' }, h('span', { class: 'lib' }, lib), h('span', { class: 'val' }, val));
+  // en-tête modifiable à la main pour ce document seulement (script 64)
+  const infosDoc = async (cle) => infosModifiables({ cle, valeurs: await chargerEntete(cle), modif, promotion_id: ctx.promo.id, matiere_id: m.id });
   const zoneTexte = (lib, valeur, enregistrer, aide = '') => h('div', { class: 'rubrique' }, h('h3', {}, lib),
     champ(valeur || '', enregistrer, { multi: true, lecture: !modif, placeholder: modif ? aide || 'À compléter' : '' }));
   const codes = (liste, index) => (liste || []).length ? h('div', { class: 'codes-fiche' }, liste.map((c) => h('div', {}, h('b', {}, c), ' ', index[c]?.libelle || ''))) : h('span', { class: 'gris' }, '—');
@@ -176,6 +179,7 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
 
   // ------------------------------------------------------------------------------------- préparation de séquence
   async function preparation() {
+    const info = await infosDoc('preparation:' + sq.id);
     const maj = (col) => (v) => db.enregistrer('fiches_sequence', [{ sequence_id: sq.id, [col]: v }], 'sequence_id');
     const taches = [...new Set(seances.flatMap((x) => (x.objectifs_ops.match(/\[(A\d+-T\d+)\]/g) || []).map((t) => t.slice(1, -1))))];
     const sugg = taches.map((t) => `${t} – ${ref.taches.find((x) => x.code === t)?.libelle || ''}`).join('\n');
@@ -227,6 +231,7 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
 
   // ------------------------------------------------------------------------------------- contrat sommatif
   async function sommatif() {
+    const info = await infosDoc('sommatif:' + sq.id);
     const corps = h('div', {});
     vider(fiche, h('article', { class: 'feuille large' },
       entete('FICHE CONTRAT SOMMATIF', `Séquence ${sq.numero} · ${sq.intitule || ''}`),
@@ -238,6 +243,7 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
 
   // ------------------------------------------------------------------------------------- séance : déroulement + contrat formatif
   async function seance(x) {
+    const info = await infosDoc('deroulement:' + x.id);
     const f = (await db.lire('fiches_seance', `seance_id=eq.${x.id}`))[0] || {};
     const maj = (col) => (v) => db.enregistrer('fiches_seance', [{ seance_id: x.id, [col]: v }], 'seance_id');
     const sansId = Array.isArray(f.phases) && f.phases.some((p) => !p.id);
@@ -595,6 +601,7 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
 
   // ------------------------------------------------------------------------------------- séance : contrat d'évaluation formative
   async function formatif(x) {
+    const info = await infosDoc('formatif:' + x.id);
     const corps = h('div', {});
     const titre = `Séance ${numSeance(sq, x)} · ${x.titre || ''}`;
     vider(fiche,
