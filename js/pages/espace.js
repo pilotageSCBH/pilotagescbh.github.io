@@ -98,6 +98,7 @@ export const baseEspace = (espace) => (ESPACES[espace] || ESPACES.cours).base;
 const A_COMPLETER = { scan: 'PDF scanné', aucun: 'Sommaire introuvable', protege: 'PDF protégé', erreur: 'PDF illisible' };
 const caches = {};           // par espace : { themes, livres, partages, t }
 const recherches = {};       // par espace, gardée d'une page à l'autre
+const synchroEnCours = new Set();   // espaces en cours de synchronisation automatique avec Nuage
 
 async function charger(E, force) {
   const c = caches[E.cle];
@@ -776,7 +777,9 @@ async function afficher(E, C, zone, arg, ctx, moi) {
         const v = { espace: E.cle, theme_id: x.themeId, titre: info.titreMeta && info.titreMeta.length > 3 && !/^microsoft|untitled|sans titre/i.test(info.titreMeta) ? info.titreMeta : titre,
           chemin: x.chemin, pages: info.pages, sommaire: info.sommaire, source: info.source, vignette: info.vignette, savoirs: info.savoirs || [], ordre: 1000 + i };
         if (E.genres) v.genre = (/corrig/i.test(titre) && 'corrige') || genreDepuisNom(dossierParent) || genreDepuisNom(titre) || 'cours';
-        const l = await db.ajouter('biblio_livres', v);
+        let l;
+        try { l = await db.ajouter('biblio_livres', v); }
+        catch (e) { if (/existe déjà|duplicate/i.test(e.message)) continue; throw e; }   // fiche déjà créée pour ce fichier (script 65)
         L.set(l.id, l); n++;
       }
     } catch (e) { erreur(e); }
@@ -844,6 +847,7 @@ async function afficher(E, C, zone, arg, ctx, moi) {
     fichiers = fichiers.filter((x) => !/(^|\/)illustration\.(jpe?g|png|webp)$/i.test(x.c) && !/\.(js|py|bat|command|sh|ini|db|tmp|lnk)$/i.test(x.c));   // pages .html comprises : ce sont des ressources
     const mesT = [...T.values()].filter(aMoi), parDossier = new Map(mesT.filter((t) => t.dossier).map((t) => [nfc(t.dossier), t]));
     const connus = new Set(mesFichesTout().filter((l) => l.chemin).map((l) => nfc(l.chemin)));
+    try { (await db.lire('biblio_livres', `espace=eq.${E.cle}&proprietaire=eq.${moi}&select=chemin`)).forEach((l) => l.chemin && connus.add(nfc(l.chemin))); } catch { /* liste locale */ }
     let nouveaux = fichiers.filter((x) => !connus.has(nfc(x.c)));
     const presents = new Set(fichiers.map((x) => nfc(x.c)));
     // fiches dont le fichier n'est pas dans le dossier partagé (ou qui n'y sont rattachées par aucun chemin)
@@ -917,7 +921,12 @@ async function afficher(E, C, zone, arg, ctx, moi) {
         const ordre = Math.max(0, ...sousThemes(parent?.id ?? null, moi).map((x) => x.ordre)) + 1;
         let image = '';
         if (images.has(d)) { try { image = await reduireImage(await images.get(d).charger(), 520, 0.72); } catch { /* image illisible */ } }
-        const t = await db.ajouter('biblio_themes', { espace: E.cle, parent_id: parent?.id ?? null, nom, dossier: d, ordre, image });
+        let t;
+        try { t = await db.ajouter('biblio_themes', { espace: E.cle, parent_id: parent?.id ?? null, nom, dossier: d, ordre, image }); }
+        catch (e) {   // déjà créé (autre page, script 65) : on le reprend
+          if (!/existe déjà|duplicate/i.test(e.message)) throw e;
+          t = (await db.lire('biblio_themes', `espace=eq.${E.cle}&proprietaire=eq.${moi}&dossier=eq.${encodeURIComponent(d)}`))[0]; if (!t) throw e;
+        }
         T.set(t.id, t); parDossier.set(d, t);
       }
       for (const t of illus) { try { const image = await reduireImage(await images.get(nfc(t.dossier)).charger(), 520, 0.72); await db.modifier('biblio_themes', t.id, { image }); t.image = image; } catch { /* image illisible */ } }
@@ -1272,7 +1281,10 @@ ${listeSavoirs(ref)}`,
     let change = false;
     // d'abord l'état du partage (Nuage relu), puis la synchronisation des fiches avec la liste qui vient d'être lue
     try { if (await verifierPartagesNuage(moi, { espaces: [E.cle], force: true })) change = true; } catch { /* Nuage injoignable : on réessaiera */ }
-    try { if (await mettreAJour({ auto: true })) change = true; } catch { /* idem */ }
+    // une seule synchronisation automatique à la fois (sinon deux pages ouvertes coup sur coup créaient les mêmes fiches 2 ou 3 fois)
+    if (synchroEnCours.has(E.cle)) return;
+    synchroEnCours.add(E.cle);
+    try { if (await mettreAJour({ auto: true })) change = true; } catch { /* idem */ } finally { synchroEnCours.delete(E.cle); }
     if (change && bandeauNuage.isConnected) { oublierEspaces(); recharger(); return; }
     completerCouvertures();
   }
