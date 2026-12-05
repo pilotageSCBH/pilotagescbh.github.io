@@ -14,8 +14,8 @@ import { chargerEntete, infosModifiables } from '../entetes.js';
 // anciens intitulés proposés par défaut : retirés (les phases se rédigent entièrement)
 const PHASES_ANCIENNES = ['Lancement (contexte, objectifs)', 'Découverte / recherche', 'Structuration (synthèse)', 'Application / entraînement', 'Évaluation et bilan'];
 const NB_PHASES = 5;
-const COLS_PHASES = [['phase', 'Phase'], ['activite', 'Activité proposée'], ['enseignant', 'Activités de l’enseignant'],
-  ['eleves', 'Activités des élèves'], ['duree', 'Durée']];
+const COLS_PHASES = [['phase', 'Phase'], ['activite', 'Tâche proposée'], ['enseignant', 'Activité de l’enseignant'],
+  ['eleves', 'Activité des élèves'], ['duree', 'Durée']];
 const idPhase = () => 'p' + Math.random().toString(36).slice(2, 9);
 const phaseVide = () => ({ id: idPhase(), phase: '', activite: '', enseignant: '', eleves: '', duree: '', liens: '' });
 // intitulé saisi sans son numéro (« 2. Découverte » → « Découverte ») ; intitulés par défaut d'avant effacés
@@ -276,7 +276,7 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
     const inserer = async (n) => { phases.splice(n, 0, phaseVide()); try { await sauverPhases(); dessinerPhases(); } catch (e) { erreur(e); } };
     const ligneInsertion = (n) => h('tr', { class: 'ligne-insertion ecran' }, h('td', { colspan: 3 },
       h('button', { class: 'inserer-phase', type: 'button', title: n === 0 ? 'Insérer une phase au début' : `Insérer une phase entre la phase ${n} et la phase ${n + 1}`, onclick: () => inserer(n) }, '＋ insérer une phase ici')));
-    // une phase = deux lignes : à gauche n°, durée et ✖ ; l'intitulé ; l'activité sur toute la largeur, puis rôle de l'enseignant | rôle des élèves
+    // une phase = deux lignes : à gauche n°, durée et ✖ ; l'intitulé ; la tâche sur toute la largeur, puis activité de l'enseignant | activité des élèves
     const dessinerPhases = () => {
       const c = (i, k, opts = {}) => champ(phases[i][k] || '', async (v) => { phases[i] = { ...phases[i], [k]: v }; await sauverPhases(); if (k === 'duree') majTotalPhases(); },
         { multi: k !== 'duree', lecture: !modif, ...opts });
@@ -299,11 +299,11 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
             h('td', { class: 'phase', colspan: 2 }, h('div', { class: 'ligne-intitule' },
               c(i, 'phase', { multi: false, placeholder: modif ? 'Intitulé de la phase' : '', classe: 'intitule-phase' })))),
           h('tr', { class: 'ligne-activite' },
-            h('td', { class: 'activite', colspan: 2 }, h('div', { class: 'tete-cellule' }, h('span', { class: 'lib-cellule' }, 'Activité'), L.bouton),
-              c(i, 'activite', { placeholder: modif ? 'Description de l’activité : contexte, consignes, organisation, supports…' : '' }), L.cartes)),
+            h('td', { class: 'activite', colspan: 2 }, h('div', { class: 'tete-cellule' }, h('span', { class: 'lib-cellule' }, 'Tâche'), L.bouton),
+              c(i, 'activite', { placeholder: modif ? 'Description de la tâche : contexte, consignes, organisation, supports…' : '' }), L.cartes)),
           h('tr', { class: 'ligne-roles' },
-            h('td', { class: 'enseignant' }, h('span', { class: 'lib-cellule' }, 'Rôle de l’enseignant'), c(i, 'enseignant')),
-            h('td', { class: 'eleves' }, h('span', { class: 'lib-cellule' }, 'Rôle des élèves'), c(i, 'eleves'))));
+            h('td', { class: 'enseignant' }, h('span', { class: 'lib-cellule' }, 'Activité de l’enseignant'), c(i, 'enseignant')),
+            h('td', { class: 'eleves' }, h('span', { class: 'lib-cellule' }, 'Activité des élèves'), c(i, 'eleves'))));
       });
       vider(tablePhases, lignes);
       ajusterTout(tablePhases);
@@ -323,7 +323,7 @@ ${seances.map((x) => `- Séance ${numSeance(sq, x)} · ${x.titre || 'sans titre'
           .sort((a, b) => a.cle - b.cle).map((o) => h('option', { value: o.f.seance_id }, o.lib)));
         const ok = await fenetre('Reprendre le déroulement d’une autre séance', h('div', { class: 'formulaire' },
           h('label', { class: 'large' }, 'Séance dont on copie les phases', choix),
-          h('p', { class: 'aide' }, 'Les phases (intitulés, durées, activités, rôles, liens) sont copiées dans cette fiche ; vous pourrez ensuite les adapter. La fiche d’origine ne change pas.')),
+          h('p', { class: 'aide' }, 'Les phases (intitulés, durées, tâches, activités de l’enseignant et des élèves, liens) sont copiées dans cette fiche ; vous pourrez ensuite les adapter. La fiche d’origine ne change pas.')),
         [{ texte: 'Annuler', valeur: false }, { texte: '⧉  Copier les phases', classe: 'principal', valeur: true }]);
         if (!ok) return;
         const src = pleines.find((f) => String(f.seance_id) === choix.value);
@@ -392,8 +392,8 @@ CONTEXTE :\n${contexteSequence()}
 
 ${phasesVides() ? 'Le déroulement est vide.' : `Déroulement actuel :\n${phases.map((p, i) => `Phase ${i + 1} · ${p.phase || '—'} (${p.duree || 'durée ?'}) : ${resume(p.activite, 200) || '—'}`).join('\n')}`}
 
-TÂCHE : propose le déroulement détaillé de la séance en phases successives (en général 3 à 6), dont les durées additionnées correspondent à la durée de la séance ; pour chaque phase : un intitulé court, une durée (ex. 20 min), l’activité (contexte, consignes, organisation, supports), le rôle de l’enseignant et le rôle des élèves. Complète aussi les rubriques de la fiche : ${CHAMPS_F.map(([, n, d]) => `${n} (${d})`).join(', ')}.`,
-      format: `=== FICHE ===\n${CHAMPS_F.map(([, n]) => `${n} : …`).join('\n')}\n=== PHASE ===\nIntitulé : …\nDurée : …\nActivité : …\nRôle de l’enseignant : …\nRôle des élèves : …\n(un bloc === PHASE === par phase, dans l’ordre)\n=== FIN ===`,
+TÂCHE : propose le déroulement détaillé de la séance en phases successives (en général 3 à 6), dont les durées additionnées correspondent à la durée de la séance ; pour chaque phase : un intitulé court, une durée (ex. 20 min), la tâche proposée (contexte, consignes, organisation, supports), l’activité de l’enseignant et l’activité des élèves. Complète aussi les rubriques de la fiche : ${CHAMPS_F.map(([, n, d]) => `${n} (${d})`).join(', ')}.`,
+      format: `=== FICHE ===\n${CHAMPS_F.map(([, n]) => `${n} : …`).join('\n')}\n=== PHASE ===\nIntitulé : …\nDurée : …\nTâche : …\nActivité de l’enseignant : …\nActivité des élèves : …\n(un bloc === PHASE === par phase, dans l’ordre)\n=== FIN ===`,
       lire: (B) => {
         const items = [], data = { fiche: {}, phases: [] };
         const fb = B.find((b) => b.nom === 'FICHE');
@@ -402,8 +402,8 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
           for (const [k, n] of CHAMPS_F) if (c[k]) { data.fiche[k] = c[k]; items.push({ cle: 'f-' + k, titre: n, detail: resume(c[k]) + (valeurF(k) ? ' (déjà rempli)' : '') }); }
         }
         B.filter((b) => b.nom === 'PHASE').forEach((b) => {
-          const c = champs(b.corps, { phase: ['Intitulé', 'Intitulé de la phase', 'Titre', 'Phase'], duree: ['Durée'], activite: ['Activité', 'Activités', 'Activité proposée'],
-            enseignant: ['Rôle de l’enseignant', 'Rôle de l\'enseignant', 'Rôle enseignant', 'Enseignant'], eleves: ['Rôle des élèves', 'Rôle des étudiants', 'Élèves', 'Étudiants'] });
+          const c = champs(b.corps, { phase: ['Intitulé', 'Intitulé de la phase', 'Titre', 'Phase'], duree: ['Durée'], activite: ['Tâche', 'Tâches', 'Tâche proposée', 'Activité', 'Activités', 'Activité proposée'],
+            enseignant: ['Activité de l’enseignant', 'Activité de l\'enseignant', 'Rôle de l’enseignant', 'Rôle de l\'enseignant', 'Rôle enseignant', 'Enseignant'], eleves: ['Activité des élèves', 'Activité des étudiants', 'Rôle des élèves', 'Rôle des étudiants', 'Élèves', 'Étudiants'] });
           if (!c.phase && !c.activite) return;
           const i = data.phases.length;
           data.phases.push({ ...phaseVide(), phase: sansNumero(c.phase || ''), duree: c.duree || '', activite: c.activite || '', enseignant: c.enseignant || '', eleves: c.eleves || '' });
@@ -445,7 +445,7 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
         cadreMaison(x, f, 'avant'),
         h('div', { class: 'rubrique' }, h('h3', {}, 'Déroulement'),
           h('table', { class: 'table-fiche phases' }, h('colgroup', {}, h('col', { class: 'c-num' }), h('col', { class: 'c-ens' }), h('col', { class: 'c-elv' })),
-            h('thead', {}, h('tr', {}, h('th', { class: 'num-phase' }, ''), h('th', { colspan: 2 }, 'Intitulé de la phase · activité · rôle de l’enseignant et des élèves'))), tablePhases), totalPhases,
+            h('thead', {}, h('tr', {}, h('th', { class: 'num-phase' }, ''), h('th', { colspan: 2 }, 'Intitulé de la phase · tâche · activité de l’enseignant et des élèves'))), tablePhases), totalPhases,
           modif ? h('div', { class: 'ajout-phases ecran' },
             h('button', { class: 'btn petit', onclick: () => inserer(0) }, '＋ phase au début'),
             h('button', { class: 'btn petit', onclick: () => inserer(phases.length) }, '＋ phase à la fin'),
@@ -755,7 +755,7 @@ export async function modelesSequence(S, ctx, choisis) {
         R('Compétences', codes(x.competences, ref.comp), { gris: true }), R('Savoirs associés', codes(x.savoirs, ref.sav), { gris: true }),
         R('Prérequis', [...lPre, ...(f.prerequis ? [f.prerequis] : [])].join('\n') || '—', { gris: true }), R('Matériel et ressources', [ressourcesSeance(x), f.materiel].filter((t) => t && String(t).trim()).join('\n')),
         maison(f.maison_avant, 'avant'),
-        { t: 'table', titre: 'Déroulement', colonnes: [{ titre: 'Activité', part: 52 }, { titre: 'Rôle de l’enseignant', part: 24 }, { titre: 'Rôle des élèves', part: 24 }],
+        { t: 'table', titre: 'Déroulement', colonnes: [{ titre: 'Tâche', part: 52 }, { titre: 'Activité de l’enseignant', part: 24 }, { titre: 'Activité des élèves', part: 24 }],
         lignes: (f.phases || []).flatMap((p, i) => [{ groupe: `Phase ${i + 1}${p.phase ? ' · ' + p.phase : ''}${p.duree ? '   (' + p.duree + ')' : ''}` },
           [[p.activite, liensLibelles(p.liens).length ? 'Liens : voir les QR codes de la phase ' + (i + 1) : ''].filter(Boolean).join('\n\n'), p.enseignant, p.eleves]]) },
         ...(f.phases || []).flatMap((p, i) => { const l = liensLibelles(p.liens); return l.length ? [{ t: 'texte', gras: true, texte: `Phase ${i + 1}${p.phase ? ' · ' + p.phase : ''} : liens et QR codes` }, { t: 'qr', liens: l }] : []; }),
