@@ -2686,3 +2686,4 @@ td.note.calculee .note-sel { font-style: italic; }
 .liste-choix .dossier-choix > summary:hover { background: #F6FAF9; }
 .liste-choix .dossier-choix .nb-coches { color: var(--fonce); font-weight: 700; }
 .liste-choix .contenu-dossier { margin-left: 18px; border-left: 2px solid var(--clair); }
+.barre-ia > .btn.danger { margin-left: auto; }

@@ -430,7 +430,16 @@ TÂCHE : propose le déroulement détaillé de la séance en phases successives 
         return `Fiche remplie : ${nouvelles.length} phase(s)${Object.keys(patch).filter((k) => !['seance_id', 'phases'].includes(k)).length ? ' et ' + Object.keys(patch).filter((k) => !['seance_id', 'phases'].includes(k)).length + ' rubrique(s)' : ''}`;
       },
     })) : null;
-    vider(fiche, ia ? h('div', { class: 'barre-ia ecran' }, ia, h('span', { class: 'aide' }, 'Rédiger le déroulement (phases, rôles) et les rubriques avec l’IA de votre choix.')) : null,
+    // vider la fiche : tout ce qui a été saisi dans la fiche ; le séquençage (objectifs, compétences, savoirs, prérequis, ressources liées) ne change pas
+    const viderFiche = modif ? h('button', { class: 'btn petit danger ecran', type: 'button', title: 'Effacer tout le contenu saisi dans cette fiche (les cases reprises du séquençage restent)', onclick: async () => {
+      if (!(await confirmer('Vider la fiche de déroulement', `Effacer tout le contenu de la fiche de la séance ${numSeance(sq, x)} : salle, phases du déroulement, travail avant et après la séance, matériel, évaluation, différenciation, bilan et en-tête modifié ? Les cases reprises du séquençage (objectifs, compétences, savoirs, prérequis, cours et ressources liés) restent. Le bouton « Annuler » permet de revenir en arrière.`))) return;
+      try {
+        await db.enregistrer('fiches_seance', [{ seance_id: x.id, salle: '', prerequis: '', materiel: '', phases: [], evaluation: '', differenciation: '', bilan: '', maison_avant: null, maison_apres: null, activites: [] }], 'seance_id');
+        await db.supprimer('entetes_docs', 'deroulement:' + x.id, 'cle').catch(() => {});
+        toast('Fiche vidée'); await seance(x);
+      } catch (e) { erreur(e); }
+    } }, '🧹 Vider la fiche') : null;
+    vider(fiche, ia || viderFiche ? h('div', { class: 'barre-ia ecran' }, ia, ia ? h('span', { class: 'aide' }, 'Rédiger le déroulement (phases, tâches, activités) et les rubriques avec l’IA de votre choix.') : null, viderFiche) : null,
       h('article', { class: 'feuille' },
         entete('FICHE DE DÉROULEMENT DE SÉANCE', titre),
         h('div', { class: 'grille-infos' }, info('Matière', m.nom), info('Enseignant', profs), info('Promotion', promo), info('Effectif', effectif),
